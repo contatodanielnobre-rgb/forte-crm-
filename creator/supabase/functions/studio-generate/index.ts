@@ -20,6 +20,7 @@
 //   ad_observe / ad_train / ad_plan / ad_image   criador de anúncios (treino, planejamento das versões, imagem + nota de potencial)
 //   improve_brief  melhora o que a pessoa escreveu (logo, site e pesquisa na internet)
 //   studio_create / studio_learn / studio_say / studio_image   Studios (criação guardada com memória e pedidos em conversa)
+//   pattern_create / pattern_observe / pattern_finish / pattern_sample   "Seguir layout": padrão da empresa (usa studio_say e studio_image para criar)
 // Provedores: openai, google (Nano Banana / Imagen), fal, ideogram, stability, recraft e custom (compatível com OpenAI).
 // As chaves vêm de studio_provider_keys (nunca passam pelo navegador).
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -40,6 +41,7 @@ import { IMPROVE_TOOLS, improveContext, improveSystem, siteSummary, webResearch 
 import { AD_SKILL } from "../_shared/ad-skill.ts";
 import { SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef } from "../_shared/studio.ts";
 import { CAPTION_SYSTEM, CAPTION_TONES, sanitizeCaption } from "../_shared/social-caption.ts";
+import { PATTERN_LAYOUT_BATCH, PATTERN_MIN_LAYOUTS, PATTERN_OBSERVE_SYSTEM, PATTERN_PRODUCT_BATCH, PATTERN_PRODUCT_SYSTEM, PATTERN_SYNTH_SYSTEM, SAMPLE_REQUESTS, buildPatternPrompt, catalog, cleanFonts, mentioned, patternExtras, patternSaySystem, pickPatternRefs, productBlock, productUser, sanitizePatternObs, sanitizePatternSay, sanitizeSeen, sanitizeSynth, synthUser, type PatternGuide, type PatternLayout, type PatternPiece, type PatternProduct } from "../_shared/pattern.ts";
 import { layoutFontsBlock, LAYOUT_ANALYZE_SYSTEM, LAYOUT_CATEGORIES, LAYOUT_OBSERVE_SYSTEM, LAYOUT_SYNTH_SYSTEM, buildMascotPrompt, buildSectionPrompt, buildSectionRefinePrompt, buildSystemBoardPrompt, compileLayoutSkill, computeLayoutStats, layoutAnalyzePrompt, layoutExemplarsBlock, layoutLearnedBlock, layoutObservePrompt, layoutPlanSystem, layoutPlanUser, layoutSynthUser, sanitizeLayoutAnalysis, sanitizeLayoutForm, sanitizeLayoutPlan, sanitizeLayoutSiteAnalysis, sanitizeSiteObs, type LayoutAnalysis, type LayoutAttach, type LayoutObs, type LayoutPagePlan, type LayoutPlan, type LayoutSectionPlan, type LayoutSiteAnalysis } from "../_shared/layout.ts";
 
 const cors = {
@@ -308,7 +310,7 @@ Deno.serve(async (req) => {
 const ADMIN_ONLY = new Set(["train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
 const TEXT_ACTIONS = new Set(["thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
-const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_create", "studio_learn"]);
+const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
 /** ação de imagem → tabela, campo do id e tabela "mãe", que guarda a qualidade escolhida */
 const IMAGE_ROWS: Record<string, [string, string, string]> = {
   image: ["studio_images", "image_id", "studio_generations"], edit: ["studio_images", "image_id", "studio_generations"],
@@ -359,6 +361,11 @@ async function customerCall(ctx: Ctx, action: string, body: Record<string, unkno
   // no Studio a qualidade é escolhida no pedido: o 4K é conferido antes de cobrar o planejamento
   if (action === "studio_say" && body.quality === "4k" && !perms.includes("4k")) throw new Fail(LOCKED["4k"], 403, "plan_locked");
 
+  let gift = "";
+  if (action === "studio_image" && ctx.brands) {
+    const { data } = await ctx.admin.from("project_studio_pieces").update({ free: false }).eq("id", String(body.piece_id ?? "")).eq("free", true).neq("status", "done").in("brand_id", [...ctx.brands]).select("id").maybeSingle();
+    gift = data ? String(data.id) : "";
+  }
   let cost = 0;
   if (isImage || isText) {
     const { data: price, error } = await ctx.admin.rpc("kreator_pricing");
@@ -370,6 +377,7 @@ async function customerCall(ctx: Ctx, action: string, body: Record<string, unkno
       cost = Number(price[q]);
     } else cost = Number(price.text);
     if (!(cost > 0)) throw new Fail("Tabela de créditos inválida.", 500);
+    if (gift) cost = 0;
   } else if (isImprove) {
     // não gasta crédito, mas custa IA e pesquisa: tem um limite próprio, que só aparece para quem exagera
     if (tier === "none") throw new Fail("Escolha um plano para começar a criar.", 402, "no_credits");
@@ -408,6 +416,7 @@ async function customerCall(ctx: Ctx, action: string, body: Record<string, unkno
     return { ...out, credits_left: balance };
   } catch (e) {
     if (cost > 0) await ctx.admin.rpc("kreator_refund", { p_user: ctx.userId, p_amount: cost, p_action: action, p_ref: ref });
+    if (gift) await ctx.admin.from("project_studio_pieces").update({ free: true }).eq("id", gift).neq("status", "done");
     // o motivo guardado na criação também não pode mostrar a resposta crua do provedor
     if (isImage && !(e instanceof Fail && e.status < 500)) {
       const [table, field] = IMAGE_ROWS[action];
@@ -469,6 +478,10 @@ async function route(ctx: Ctx, action: string, body: Record<string, unknown>): P
     if (action === "studio_learn") return await studioLearn(ctx, body);
     if (action === "studio_say") return await studioSay(ctx, body);
     if (action === "studio_image") return await studioImage(ctx, body);
+    if (action === "pattern_create") return await patternCreate(ctx, body);
+    if (action === "pattern_observe") return await patternObserve(ctx, body);
+    if (action === "pattern_finish") return await patternFinish(ctx, body);
+    if (action === "pattern_sample") return await patternSample(ctx, body);
     if (action === "social_caption") return await socialCaption(ctx, body);
     throw new Fail("Ação desconhecida");
   }
@@ -1915,6 +1928,7 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
   const { studio, brand } = await studioCtx(ctx, String(body.studio_id ?? ""));
   const request = clip(String(body.text ?? "").trim(), 2000);
   if (request.length < 3) throw new Fail("Escreva o que você quer criar.");
+  if (studio.source_kind === "padrao") return await patternSay(ctx, body, studio, brand, request, { key, model });
   let target: Row | null = null;
   if (body.target_id) {
     const { data } = await ctx.asCaller.from("project_studio_pieces").select("*").eq("id", String(body.target_id)).eq("studio_id", studio.id).maybeSingle();
@@ -1978,6 +1992,7 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
     if (!model.capabilities?.refs) throw new Fail(`${model.name} não aceita imagem de referência, necessária para manter o estilo. Escolha um modelo OpenAI/Gemini.`);
     const { key, baseUrl } = await providerKey(ctx, model.provider);
     const kind = Object.hasOwn(STUDIO_KINDS, piece.kind) ? String(piece.kind) : "ad";
+    if (studio.source_kind === "padrao") return await patternImage(ctx, { piece, studio, brand, turn, model, key, baseUrl, kind });
     const draft = piece.quality === "draft";
     const refine = !!piece.parent_id;
     const refs: Ref[] = []; const attach: StudioAttach[] = [];
@@ -2010,4 +2025,213 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
     await ctx.admin.from("project_studio_pieces").update({ status: "error", error: (e instanceof Error ? e.message : String(e)).slice(0, 600) }).eq("id", id);
     throw e;
   }
+}
+
+// ---------- Seguir layout: o padrão de uma empresa (é um Studio com artes de layout e produtos próprios) ----------
+async function patternData(ctx: Ctx, studioId: string) {
+  const [{ data: setup }, { data: layouts }, { data: products }] = await Promise.all([
+    ctx.admin.from("pattern_setups").select("*").eq("studio_id", studioId).maybeSingle(),
+    ctx.admin.from("pattern_layouts").select("id, path, role, main, obs").eq("studio_id", studioId).order("created_at").order("id"),
+    ctx.admin.from("pattern_products").select("id, name, about, path, seen").eq("studio_id", studioId).order("created_at").order("id"),
+  ]);
+  if (!setup) throw new Fail("Padrão não encontrado.", 404);
+  return { setup: setup as Row, layouts: (layouts ?? []) as unknown as PatternLayout[], products: (products ?? []) as unknown as PatternProduct[] };
+}
+async function patternCtx(ctx: Ctx, studioId: string) {
+  const { studio, brand } = await studioCtx(ctx, studioId);
+  if (studio.source_kind !== "padrao") throw new Fail("Este item não é um padrão de layout.");
+  return { studio, brand, ...(await patternData(ctx, studio.id)) };
+}
+function readJson(out: string): unknown { try { return JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); } }
+
+async function patternCreate(ctx: Ctx, body: Record<string, unknown>) {
+  const name = clip(String(body.name ?? "").replace(/\s+/g, " ").trim(), 60);
+  if (name.length < 2) throw new Fail("Dê um nome ao padrão (o nome da empresa).");
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, is_base, colors").eq("id", String(body.brand_id ?? "")).maybeSingle();
+  if (!brand || brand.is_base) throw new Fail("Escolha a empresa.", 404);
+  const s = await settings(ctx);
+  const { data: id, error } = await ctx.admin.rpc("kreator_pattern_insert", { p_user: ctx.userId, p_brand: brand.id, p_name: name, p_model: s.default_model });
+  if (error) {
+    if (/pattern_limit/.test(error.message)) {
+      const { data: q } = await ctx.admin.rpc("kreator_pattern_quota", { p_user: ctx.userId });
+      throw new Fail(!q?.max ? "Seguir layout faz parte dos planos pagos. Escolha um plano para criar o padrão." : `Seu plano guarda até ${q.max} ${q.max === 1 ? "padrão" : "padrões"}. Apague um que não usa mais ou troque de plano.`, 403, "pattern_limit");
+    }
+    console.error("pattern_create", error.message);
+    throw new Fail("Não consegui criar o padrão.", 500);
+  }
+  return { ok: true, studio_id: id };
+}
+
+/** um passo do estudo: até 5 layouts ou 8 produtos que a IA ainda não viu (a tela chama até acabar) */
+async function patternObserve(ctx: Ctx, body: Record<string, unknown>) {
+  const { studio, layouts, products } = await patternCtx(ctx, String(body.studio_id ?? ""));
+  const newLayouts = layouts.filter((l) => !l.obs), newProducts = products.filter((p) => !p.seen);
+  const left = () => ({ layouts: newLayouts.length, products: newProducts.length });
+  if (!newLayouts.length && !newProducts.length) return { ok: true, remaining: left() };
+  const { key, model } = await textKey(ctx);
+  const load = async <T extends { path: string }>(items: T[]) => {
+    const out: { item: T; part: unknown }[] = [];
+    for (const item of items) { try { out.push({ item, part: imgPart(await download(ctx, item.path), "high") }); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
+    if (!out.length) throw new Fail("Não achei os arquivos enviados. Envie as imagens de novo.", 404);
+    return out;
+  };
+  const content = (list: { part: unknown }[], label: string) => list.flatMap((x, i) => [{ type: "text", text: `${label} ${i + 1}` }, x.part]);
+  if (newLayouts.length) {
+    const batch = await load(newLayouts.slice(0, PATTERN_LAYOUT_BATCH));
+    const out = await chat(key, model, PATTERN_OBSERVE_SYSTEM, [{ type: "text", text: `Padrão "${studio.name}". Artes numeradas:` }, ...content(batch, "ARTE")], true);
+    const seen = sanitizePatternObs(readJson(out), batch.map((x) => x.item.id));
+    if (!seen.length) throw new Fail("A IA não conseguiu ler estas artes. Tente de novo.", 502);
+    for (const o of seen) await ctx.admin.from("pattern_layouts").update({ obs: o.obs }).eq("id", o.id).eq("studio_id", studio.id);
+    // o que a pessoa classificou na tela vale; o resto fica com a leitura da IA
+    for (const o of seen) await ctx.admin.from("pattern_layouts").update({ role: o.obs.role }).eq("id", o.id).is("role", null);
+    newLayouts.splice(0, newLayouts.length, ...newLayouts.filter((l) => !seen.some((o) => o.id === l.id)));
+  } else {
+    const batch = await load(newProducts.slice(0, PATTERN_PRODUCT_BATCH));
+    const out = await chat(key, model, PATTERN_PRODUCT_SYSTEM, [{ type: "text", text: productUser(batch.map((x) => x.item)) }, ...content(batch, "FOTO")], true);
+    const seen = sanitizeSeen(readJson(out), batch.map((x) => x.item.id));
+    if (!seen.length) throw new Fail("A IA não conseguiu ler estes produtos. Tente de novo.", 502);
+    for (const o of seen) await ctx.admin.from("pattern_products").update({ seen: o.seen }).eq("id", o.id).eq("studio_id", studio.id);
+    newProducts.splice(0, newProducts.length, ...newProducts.filter((p) => !seen.some((o) => o.id === p.id)));
+  }
+  return { ok: true, remaining: left() };
+}
+
+/** junta o que a IA viu no guia do padrão; a partir daqui ele cria peças */
+async function patternFinish(ctx: Ctx, body: Record<string, unknown>) {
+  const { studio, brand, setup, layouts, products } = await patternCtx(ctx, String(body.studio_id ?? ""));
+  if (layouts.length < PATTERN_MIN_LAYOUTS) throw new Fail(`Envie pelo menos ${PATTERN_MIN_LAYOUTS} artes do padrão (você enviou ${layouts.length}).`);
+  const seen = layouts.filter((l) => l.obs);
+  if (seen.length < Math.min(layouts.length, PATTERN_MIN_LAYOUTS)) throw new Fail("Ainda falta estudar algumas artes. Toque em treinar de novo.");
+  const { key, model } = await textKey(ctx);
+  const fonts = cleanFonts(setup.fonts), about = clip(String(setup.about ?? ""), 3000);
+  const out = await chat(key, model, PATTERN_SYNTH_SYSTEM, synthUser({ name: studio.name, about, fonts, products, layouts: seen.map((l) => ({ role: l.role, main: l.main, obs: l.obs! })) }), true);
+  const { memory, guide } = sanitizeSynth(readJson(out), studio.name, about);
+  const refs = sanitizeRefs(studio.refs, brand.id);
+  if (!refs.some((r) => r.role === "logo")) {
+    const { data: b } = await ctx.admin.from("studio_brands").select("logo_asset_id").eq("id", brand.id).maybeSingle();
+    if (b?.logo_asset_id) {
+      const { data: logo } = await ctx.admin.from("studio_assets").select("storage_path").eq("id", b.logo_asset_id).eq("brand_id", brand.id).maybeSingle();
+      if (logo) refs.unshift({ path: logo.storage_path, role: "logo" });
+    }
+  }
+  await ctx.admin.from("pattern_setups").update({ guide, status: "ready", trained_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("studio_id", studio.id);
+  await ctx.admin.from("project_studios").update({ memory, refs, learned: true, updated_at: new Date().toISOString() }).eq("id", studio.id);
+  return { ok: true };
+}
+
+/** planeja peças no layout da empresa (sem gravar) */
+async function patternPlan(ctx: Ctx, o: { studio: Row; brand: Row; request: string; kind: string; count: number; format: string; target: Row | null; sent: StudioRef[]; llm: { key: string; model: string } }) {
+  const { setup, layouts, products } = await patternData(ctx, o.studio.id);
+  const usable = layouts.filter((l) => l.obs);
+  if (setup.status !== "ready" || !usable.length) throw new Fail("Termine o treino deste padrão antes de criar.", 409);
+  const memory = sanitizeMemory(o.studio.memory), lessons = sanitizeLessons(o.studio.lessons);
+  const asked = mentioned(o.request, products);
+  const { data: turnRows } = await ctx.admin.from("project_studio_turns").select("request, reply").eq("studio_id", o.studio.id).order("created_at", { ascending: false }).limit(6);
+  const history = ((turnRows ?? []) as Row[]).reverse().map((t) => ({ request: clip(t.request, 500), reply: clip(t.reply, 300), pieces: [] as string[] }));
+  const targetPlan: PatternPiece | null = o.target ? { ...sanitizePiece(o.target.plan), ...patternExtras(o.target.plan) } : null;
+  const fonts = cleanFonts(setup.fonts);
+  const block = [
+    memoryBlock(o.studio.name, memory, lessons),
+    setup.about ? `# O QUE A EMPRESA CONTOU\n${clip(String(setup.about), 2000)}` : "",
+    fonts.title || fonts.body ? `# FONTES DA EMPRESA\n${[fonts.title, fonts.body].filter(Boolean).join(" e ")}` : "",
+    `# CATÁLOGO DE LAYOUTS\n${catalog(usable)}`,
+    productBlock(products, asked),
+  ].filter(Boolean).join("\n\n");
+  const content: unknown[] = [];
+  const show: StudioRef[] = [...(o.target ? [{ path: String(o.target.storage_path), role: "parent" }] : []), ...o.sent];
+  for (const a of show) { try { content.push({ type: "text", text: a.role === "parent" ? "PEÇA ATUAL" : "IMAGEM ENVIADA" }, imgPart(await download(ctx, a.path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
+  const user = sayUser({ block, history, request: o.request, target: targetPlan, attachments: o.sent.map((x) => x.label || "imagem nova"), kind: o.kind, format: o.format });
+  const out = await chat(o.llm.key, o.llm.model, patternSaySystem({ name: o.studio.name, kind: o.kind, count: o.count, refine: !!o.target }), [{ type: "text", text: user }, ...content], true);
+  const known = numbersIn([o.request, ...memory.facts, memory.summary, String(setup.about ?? ""), ...products.map((p) => `${p.name} ${p.about}`), ...lessons.map((l) => l.text), ...history.map((h) => h.request), targetPlan ? JSON.stringify(targetPlan) : ""].join(" "));
+  const r = sanitizePatternSay(readJson(out), { count: o.count, kind: o.kind, known, layouts: usable, products, asked, target: targetPlan });
+  if (!r.pieces.length) throw new Fail("A IA não montou a peça. Conte com mais detalhes o que você quer.", 502);
+  return { ...r, lessons };
+}
+
+async function patternTurn(ctx: Ctx, o: { studio: Row; brand: Row; request: string; reply: string; remembered: unknown[]; kind: string; format: string; quality: string; sent: StudioRef[]; targetId: string | null; pieces: PatternPiece[]; free?: boolean }) {
+  const { data: turn, error } = await ctx.admin.from("project_studio_turns").insert({
+    studio_id: o.studio.id, brand_id: o.brand.id, created_by: ctx.userId, request: o.request, reply: o.reply, remembered: o.remembered, kind: o.kind, format: o.format, count: o.pieces.length, quality: o.quality, inputs: o.sent, target_id: o.targetId,
+  }).select("id").single();
+  if (error || !turn) throw new Fail("Não consegui guardar o pedido.", 500);
+  const { data: pieces, error: pe } = await ctx.admin.from("project_studio_pieces").insert(o.pieces.map((p, i) => ({
+    studio_id: o.studio.id, turn_id: turn.id, brand_id: o.brand.id, parent_id: o.targetId, kind: o.kind, format: o.format, position: i + 1, quality: o.quality, plan: p, free: !!o.free,
+  }))).select("id, position");
+  if (pe) { await ctx.admin.from("project_studio_turns").delete().eq("id", turn.id); throw new Fail("Não consegui preparar as peças.", 500); }
+  return { turn_id: String(turn.id), pieces: (pieces ?? []) as { id: string; position: number }[] };
+}
+
+async function patternSay(ctx: Ctx, body: Record<string, unknown>, studio: Row, brand: Row, request: string, llm: { key: string; model: string }) {
+  let target: Row | null = null;
+  if (body.target_id) {
+    const { data } = await ctx.asCaller.from("project_studio_pieces").select("*").eq("id", String(body.target_id)).eq("studio_id", studio.id).maybeSingle();
+    if (!data?.storage_path) throw new Fail("A peça que você quer ajustar não foi encontrada.", 404);
+    target = data as Row;
+  }
+  const choice = target ? { kind: String(target.kind), format: String(target.format), count: 1 } : sanitizeChoice(body.kind === "carousel" ? "carousel" : "static", body.format, body.count);
+  const quality = ["draft", "medium", "high", "4k"].includes(String(body.quality)) ? String(body.quality) : "high";
+  const sent: StudioRef[] = (Array.isArray(body.inputs) ? body.inputs : []).slice(0, 3).map((x) => x as Row)
+    .map((x) => ({ path: String(x?.path ?? ""), role: "new", ...(x?.label ? { label: clip(String(x.label), 80) } : {}) }))
+    .filter((x) => x.path.startsWith(`${brand.id}/`) && !/(\.\.|\/\/|%|\\)/.test(x.path));
+  const r = await patternPlan(ctx, { studio, brand, request, ...choice, target, sent, llm });
+  const fresh = r.remember.filter((m) => !r.lessons.some((l) => l.text.toLowerCase() === m.text.toLowerCase())).map((m) => ({ id: crypto.randomUUID().slice(0, 8), ...m }));
+  const made = await patternTurn(ctx, { studio, brand, request, reply: r.reply, remembered: fresh, kind: choice.kind, format: choice.format, quality, sent, targetId: target?.id ?? null, pieces: r.pieces });
+  await ctx.admin.from("project_studios").update({ lessons: sanitizeLessons([...r.lessons, ...fresh]), ...(target ? {} : { kind: choice.kind, format: choice.format }), quality, updated_at: new Date().toISOString() }).eq("id", studio.id);
+  return { ok: true, turn_id: made.turn_id, reply: r.reply, pieces: made.pieces };
+}
+
+/** a amostra: um post e um carrossel de 2 telas no modo mais barato (de presente nas duas primeiras rodadas) */
+async function patternSample(ctx: Ctx, body: Record<string, unknown>) {
+  const { studio, brand, layouts } = await patternCtx(ctx, String(body.studio_id ?? ""));
+  const llm = await textKey(ctx);
+  const format = body.format === "1:1" ? "1:1" : "4:5";
+  const plans = [];
+  for (const q of SAMPLE_REQUESTS) plans.push({ q, r: await patternPlan(ctx, { studio, brand, request: q.text, kind: q.kind, count: q.count, format, target: null, sent: [], llm }) });
+  const { data: claim, error } = await ctx.admin.rpc("kreator_pattern_sample_claim", { p_user: ctx.userId, p_studio: studio.id });
+  if (error || !claim) { console.error("pattern_sample", error?.message); throw new Fail("Não consegui preparar a amostra.", 500); }
+  const groups = [];
+  for (const { q, r } of plans) {
+    const made = await patternTurn(ctx, { studio, brand, request: q.text, reply: r.reply, remembered: [], kind: q.kind, format, quality: "draft", sent: [], targetId: null, pieces: r.pieces, free: claim.free === true });
+    groups.push({ kind: q.kind, turn_id: made.turn_id, pieces: made.pieces });
+  }
+  await ctx.admin.from("project_studios").update({ updated_at: new Date().toISOString() }).eq("id", studio.id);
+  return { ok: true, free: claim.free === true, round: claim.round, layouts: layouts.length, groups };
+}
+
+async function patternImage(ctx: Ctx, o: { piece: Row; studio: Row; brand: Row; turn: Row; model: { provider: string; api_model: string }; key: string; baseUrl: string | null; kind: string }) {
+  const { piece, studio, brand, turn, kind } = o;
+  const { setup, layouts, products } = await patternData(ctx, studio.id);
+  const plan: PatternPiece = { ...sanitizePiece(piece.plan), ...patternExtras(piece.plan) };
+  const draft = piece.quality === "draft", refine = !!piece.parent_id;
+  const refs: Ref[] = []; const attach: StudioAttach[] = [];
+  const add = async (path: string, a: StudioAttach) => { try { refs.push(await download(ctx, path)); attach.push(a); return true; } catch (e) { if (e instanceof Fail && e.status === 403) throw e; return false; } };
+  if (refine) {
+    const { data: parent } = await ctx.asCaller.from("project_studio_pieces").select("storage_path").eq("id", piece.parent_id).single();
+    if (!parent?.storage_path) throw new Fail("A peça original não foi encontrada.");
+    await add(parent.storage_path, { role: "parent" });
+  }
+  const inputs = (Array.isArray(turn.inputs) ? turn.inputs : []).map((x: Row) => ({ path: String(x.path), role: "new", label: x.label ? String(x.label) : undefined })).filter((x: { path: string }) => x.path.startsWith(`${brand.id}/`));
+  const logo = sanitizeRefs(studio.refs, brand.id).find((r) => r.role === "logo")?.path ?? null;
+  const picked = pickPatternRefs({ layouts: layouts.filter((l) => l.obs), products, logo, piece: plan, kind, position: piece.position, total: Number(turn.count ?? 1), quality: String(piece.quality), refine, inputs });
+  for (const r of picked) {
+    const ok = await add(r.path, { role: r.role, label: r.label });
+    if (!ok && r.role === "layout") throw new Fail("O layout desta peça não foi encontrado. Confira as artes do padrão.", 404);
+    // os slides seguintes também olham a capa pronta, para o carrossel ficar igual do começo ao fim
+    if (r.role === "layout" && !refine && kind === "carousel" && piece.position > 1) {
+      const { data: first } = await ctx.admin.from("project_studio_pieces").select("storage_path").eq("turn_id", piece.turn_id).eq("position", 1).eq("status", "done").maybeSingle();
+      if (first?.storage_path) await add(first.storage_path, { role: "first" });
+    }
+  }
+  if (!refs.length) throw new Fail("As artes deste padrão não foram encontradas.", 404);
+  const prompt = buildPatternPrompt({
+    name: studio.name, memory: sanitizeMemory(studio.memory), lessons: sanitizeLessons(studio.lessons), guide: (setup.guide ?? {}) as PatternGuide, fonts: cleanFonts(setup.fonts),
+    piece: plan, layout: layouts.find((l) => l.id === plan.layout_id) ?? null, kind, format: piece.format, position: piece.position, total: Number(turn.count ?? 1), attach, request: clip(turn.request, 800), refine,
+  });
+  const raw = await runProvider({ provider: o.model.provider, apiModel: o.model.api_model, key: o.key, baseUrl: o.baseUrl, prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs, small: draft });
+  const fin = await finalize(raw.bytes, piece.format);
+  const path = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;
+  const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+  if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
+  await ctx.admin.from("project_studio_pieces").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 20000), usage: raw.usage ?? null, cost_usd: costFromUsage(o.model.provider, raw.usage) }).eq("id", piece.id);
+  await ctx.admin.from("project_studios").update({ updated_at: new Date().toISOString() }).eq("id", studio.id);
+  return { ok: true, path, attached: attach.map((a) => a.role) };
 }
