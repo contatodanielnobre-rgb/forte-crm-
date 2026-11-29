@@ -8,8 +8,7 @@ import { fmtDate } from "@/lib/format";
 import { CAPTION_MAX, MAX_CAROUSELS, MAX_SLIDES } from "@/lib/approvals/shared";
 import type { StudioCarousel } from "@/lib/approvals/studio";
 import { cn } from "@/lib/utils";
-import { holdRefresh } from "@/lib/approvals/busy";
-import { createApproval } from "../actions";
+import { createApproval } from "../api";
 import { accepted, uploadAll } from "../upload";
 
 interface Client { id: string; name: string; contact: string; phone: string }
@@ -90,13 +89,13 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
     try {
       const files = groups.flatMap((g) => g.slides.filter((s) => s.file).map((s) => s.file!));
       setSending(files.length ? `Enviando imagens 0 de ${files.length}…` : "Gerando o link…");
-      const sent = files.length ? await holdRefresh(() => uploadAll(files, (n) => setSending(`Enviando imagens ${n} de ${files.length}…`))) : [];
+      const sent = files.length ? await uploadAll(files, (n) => setSending(`Enviando imagens ${n} de ${files.length}…`)) : [];
       const bySlide = new Map(groups.flatMap((g) => g.slides.filter((s) => s.file)).map((s, i) => [s.key, sent[i]]));
       setSending("Gerando o link…");
-      const r = await holdRefresh(() => createApproval({
+      const r = await createApproval({
         clientId: clientId || null, clientName, clientPhone: phone || null, title, message: message || null, days,
         carousels: groups.map((g) => ({ title: g.title || null, caption: g.caption || null, slides: g.slides.map((s) => (s.imageId ? { from: "criador" as const, imageId: s.imageId } : { from: "envio" as const, ...bySlide.get(s.key)! })) })),
-      }));
+      });
       if (!r.ok) throw new Error(r.error);
       router.push(`/aprovacoes/${r.id}?novo=1`);
     } catch (e) { push(e instanceof Error ? e.message : "Não consegui gerar o link.", "error"); setSending(null); }

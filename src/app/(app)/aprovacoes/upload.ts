@@ -1,6 +1,6 @@
 "use client";
 /* Envio das imagens do computador direto para o armazenamento (os arquivos não passam pela Vercel). */
-import { requestUploads } from "./actions";
+import { requestUploads } from "./api";
 
 export const MAX_BYTES = 20 * 1024 * 1024;
 const EXT: Record<string, "png" | "jpg" | "webp"> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };

@@ -7,8 +7,7 @@ import { useToast } from "@/components/toast";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { STATUS_LABEL, STATUS_TONE, slideLabel, whatsappLink, type ApprovalStatus, type Decision } from "@/lib/approvals/shared";
 import { cn } from "@/lib/utils";
-import { holdRefresh } from "@/lib/approvals/busy";
-import { closeApproval, deleteApproval, reopenApproval, replaceSlide } from "../actions";
+import { closeApproval, deleteApproval, reopenApproval, replaceSlide } from "../api";
 import { copyText } from "../copy-link";
 import { accepted, uploadAll } from "../upload";
 
@@ -41,7 +40,7 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
   const run = async (key: string, action: () => Promise<{ ok: boolean; error?: string }>, done: string, after?: () => void) => {
     setBusy(key);
     try {
-      const r = await holdRefresh(action);
+      const r = await action();
       if (!r.ok) throw new Error(r.error);
       push(done); setAsk(null); if (after) after(); else router.refresh();
     } catch (e) { push(e instanceof Error ? e.message : "Não deu certo. Tente de novo.", "error"); }

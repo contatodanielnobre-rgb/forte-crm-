@@ -1,10 +1,10 @@
-"use server";
-/* Ações da equipe nas aprovações. Todas conferem a permissão no servidor e devolvem a mensagem do erro. */
+/* O que a equipe faz nas aprovações. Quem chama (a rota /api/aprovacoes) já conferiu a permissão. */
+import "server-only";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db, t } from "@/db";
-import { requirePermission } from "@/lib/auth";
+import type { SessionUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { createId } from "@/lib/id";
 import { removeNotices, slidesOf } from "@/lib/approvals/core";
@@ -12,7 +12,7 @@ import { CAPTION_MAX, MAX_CAROUSELS, MAX_SLIDES, slugify } from "@/lib/approvals
 import { copyFromStudio, removeFiles, signedUrls, signUpload } from "@/lib/approvals/storage";
 import { studioFiles } from "@/lib/approvals/studio";
 
-type Result<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
+export type Result<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
 const fail = (e: unknown, fallback: string): { ok: false; error: string } => {
   console.error("[aprovacoes]", e instanceof Error ? e.message : e);
   return { ok: false, error: e instanceof UserError ? e.message : fallback };
@@ -40,8 +40,7 @@ export type ApprovalInput = z.input<typeof Input>;
 type SlideSource = z.infer<typeof Source>;
 
 /** endereços para o navegador enviar as imagens direto ao armazenamento */
-export async function requestUploads(types: string[]): Promise<Result<{ files: { path: string; url: string }[] }>> {
-  await requirePermission("approvals.manage");
+export async function requestUploads(types: unknown): Promise<Result<{ files: { path: string; url: string }[] }>> {
   const list = z.array(z.enum(["png", "jpg", "webp"])).min(1).max(MAX_SLIDES).safeParse(types);
   if (!list.success) return { ok: false, error: "Envie apenas PNG, JPG ou WEBP." };
   try {
@@ -81,8 +80,7 @@ async function placeFiles(approvalId: string, items: { id: string; source: Slide
   return placed;
 }
 
-export async function createApproval(input: ApprovalInput): Promise<Result<{ id: string }>> {
-  const user = await requirePermission("approvals.manage");
+export async function createApproval(user: SessionUser, input: unknown): Promise<Result<{ id: string }>> {
   const p = Input.safeParse(input);
   if (!p.success) return { ok: false, error: p.error.issues[0].message };
   const d = p.data;
@@ -116,8 +114,7 @@ async function load(id: string) {
 const refresh = (id: string) => { revalidatePath("/aprovacoes"); revalidatePath(`/aprovacoes/${id}`); };
 
 /** troca a imagem de um slide (versão corrigida). O pedido do cliente fica guardado para ele conferir. */
-export async function replaceSlide(approvalId: string, slideId: string, source: z.input<typeof Source>): Promise<Result> {
-  const user = await requirePermission("approvals.manage");
+export async function replaceSlide(user: SessionUser, approvalId: string, slideId: string, source: unknown): Promise<Result> {
   const s = Source.safeParse(source);
   if (!s.success) return { ok: false, error: "Imagem inválida." };
   try {
@@ -136,8 +133,7 @@ export async function replaceSlide(approvalId: string, slideId: string, source: 
 }
 
 /** manda de volta para o cliente: o que foi aprovado continua aprovado; o resto volta para ele responder */
-export async function reopenApproval(id: string): Promise<Result> {
-  const user = await requirePermission("approvals.manage");
+export async function reopenApproval(user: SessionUser, id: string): Promise<Result> {
   try {
     const a = await load(id);
     const slides = await slidesOf(a.id);
@@ -154,8 +150,7 @@ export async function reopenApproval(id: string): Promise<Result> {
   } catch (e) { return fail(e, "Não consegui reabrir o link."); }
 }
 
-export async function closeApproval(id: string): Promise<Result> {
-  const user = await requirePermission("approvals.manage");
+export async function closeApproval(user: SessionUser, id: string): Promise<Result> {
   try {
     const a = await load(id);
     await db.update(t.approvals).set({ status: "ENCERRADO" }).where(eq(t.approvals.id, a.id));
@@ -165,8 +160,7 @@ export async function closeApproval(id: string): Promise<Result> {
   } catch (e) { return fail(e, "Não consegui encerrar o link."); }
 }
 
-export async function deleteApproval(id: string): Promise<Result> {
-  const user = await requirePermission("approvals.manage");
+export async function deleteApproval(user: SessionUser, id: string): Promise<Result> {
   try {
     const a = await load(id);
     const slides = await slidesOf(a.id);

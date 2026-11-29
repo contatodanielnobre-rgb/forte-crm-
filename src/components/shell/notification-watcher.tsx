@@ -2,7 +2,6 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/toast";
-import { canRefresh } from "@/lib/approvals/busy";
 
 type Notif = { id: string; title: string; body: string | null; href: string | null; kind: string; readAt: Date | null; createdAt: Date };
 type Data = { notifications: Notif[]; unread: number };
@@ -30,8 +29,8 @@ export function NotificationWatcher({ initial, onData }: { initial: Notif[]; onD
       onData({ notifications: list, unread: j.unread });
       fresh.slice(0, 3).reverse().forEach((n) => push(n.title));
       // resposta de cliente: a tela de aprovações aberta se atualiza junto
-      // só nas telas de aprovação, e nunca no meio de uma gravação
-      if (window.location.pathname.startsWith("/aprovacoes") && canRefresh() && fresh.some((n) => n.href?.startsWith("/aprovacoes"))) router.refresh();
+      // só nas telas de aprovação, para não mexer no que a pessoa está fazendo em outras
+      if (window.location.pathname.startsWith("/aprovacoes") && fresh.some((n) => n.href?.startsWith("/aprovacoes"))) router.refresh();
     };
     const id = window.setInterval(() => void check(), 20_000);
     const back = () => void check();

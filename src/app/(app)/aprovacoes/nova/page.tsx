@@ -10,8 +10,6 @@ import { Builder } from "./builder";
 
 export const metadata = { title: "Nova aprovação" };
 export const dynamic = "force-dynamic";
-// copiar muitos slides do Criador leva alguns segundos
-export const maxDuration = 60;
 
 export default async function NewApprovalPage({ searchParams }: { searchParams: Promise<{ geracao?: string }> }) {
   const user = await requirePage("approvals.manage");
