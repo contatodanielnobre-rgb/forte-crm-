@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 /** Mostra o Criador de Conteúdo (app em /creator) dentro do admin e entrega a ele a sessão do Supabase do usuário logado no CRM. */
 export function CreatorFrame() {
   const ref = useRef<HTMLIFrameElement>(null);
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -16,10 +18,15 @@ export function CreatorFrame() {
         if (alive) ref.current?.contentWindow?.postMessage({ type: "creator-session", ...j }, window.location.origin);
       } catch (e) { if (alive) setError(e instanceof Error ? e.message : "Erro ao abrir o Criador."); }
     };
-    const onMsg = (ev: MessageEvent) => { if (ev.origin === window.location.origin && ev.data?.type === "creator-ready") void send(); };
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin || ev.source !== ref.current?.contentWindow) return;
+      if (ev.data?.type === "creator-ready") void send();
+      // botão "Mandar para aprovação" dentro do Criador
+      if (ev.data?.type === "creator-approve" && /^[0-9a-f-]{36}$/i.test(String(ev.data.generationId))) router.push(`/aprovacoes/nova?geracao=${ev.data.generationId}`);
+    };
     window.addEventListener("message", onMsg);
     return () => { alive = false; window.removeEventListener("message", onMsg); };
-  }, []);
+  }, [router]);
 
   return (
     <div className="-m-4 sm:-m-6">

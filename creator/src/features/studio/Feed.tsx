@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Lightbulb, AlertTriangle, CalendarPlus, Check, ChevronLeft, ChevronRight, Copy, Download, Eraser, FolderUp, Maximize2, RefreshCw, Send, Star, Trash2 } from 'lucide-react'
+import { Lightbulb, AlertTriangle, CalendarPlus, Check, CheckCheck, ChevronLeft, ChevronRight, Copy, Download, Eraser, FolderUp, Maximize2, RefreshCw, Send, Star, Trash2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn, errMsg, fromNow } from '@/lib/utils'
@@ -53,6 +53,11 @@ export function GenerationCard({ gen, brand, onReuse }: { gen: Generation; brand
     await navigator.clipboard.writeText(txt); setCopied(true); setTimeout(() => setCopied(false), 1500)
   }
   const download = () => downloadImages(brand.name, slides.map((s) => s.current), gen.kind === 'carousel' ? 'carrossel' : 'criativo').catch((e) => toast.error(errMsg(e)))
+  // o link de aprovação é montado no CRM, que abre a tela já com esta criação marcada
+  const approve = () => {
+    if (window.parent !== window) window.parent.postMessage({ type: 'creator-approve', generationId: gen.id }, window.location.origin)
+    else window.location.assign(`/aprovacoes/nova?geracao=${gen.id}`)
+  }
   const remove = async () => {
     try { await deleteGeneration(gen.id, gen.studio_images ?? []); refresh(); toast.success('Criação excluída') } catch (e) { toast.error(errMsg(e)) }
     setDel(false)
@@ -90,11 +95,12 @@ export function GenerationCard({ gen, brand, onReuse }: { gen: Generation; brand
           {onReuse && <button className="btn-outline btn-sm" onClick={() => onReuse(gen)} title="Reaproveitar o briefing no composer"><RefreshCw className="h-3.5 w-3.5" />Reusar</button>}
           <Link to={`/studio/editor?gen=${gen.id}`} className={cn('btn-outline btn-sm', !done && 'pointer-events-none opacity-50')} title="Editor de fotos: tira a cara de IA (luz, cor, granulação) em todos os slides"><Eraser className="h-3.5 w-3.5" />Remover IA</Link>
           <button className="btn-outline btn-sm" onClick={download} disabled={!done}><Download className="h-3.5 w-3.5" />Baixar{slides.length > 1 ? ' ZIP' : ''}</button>
+          <button className="btn-primary btn-sm" onClick={approve} disabled={!done} title="Gera um link para o cliente aprovar ou pedir ajuste em cada slide" data-testid="card-approve"><CheckCheck className="h-3.5 w-3.5" />Mandar para aprovação</button>
           {brand.client_id && (
-            <Popover up align="right" width={250} trigger={(open, toggle) => <button data-open={open} className="btn-primary btn-sm" onClick={toggle} disabled={!done}><Send className="h-3.5 w-3.5" />Enviar ao cliente</button>}>
+            <Popover up align="right" width={250} trigger={(open, toggle) => <button data-open={open} className="btn-outline btn-sm" onClick={toggle} disabled={!done}><Send className="h-3.5 w-3.5" />Enviar ao cliente</button>}>
               {(close) => (
                 <div className="p-1 text-sm">
-                  {[['files', FolderUp, 'Salvar nos arquivos', 'Guarda na central do cliente (oculto)'], ['approval', Check, 'Enviar para aprovação', 'Cliente é avisado e aprova'], ['schedule', CalendarPlus, 'Agendar publicação', 'Cria item no cronograma']].map(([id, Icon, t, d]) => {
+                  {[['files', FolderUp, 'Salvar nos arquivos', 'Guarda na central do cliente (oculto)'], ['schedule', CalendarPlus, 'Agendar publicação', 'Cria item no cronograma']].map(([id, Icon, t, d]) => {
                     const I = Icon as typeof Check
                     return <button key={id as string} className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setSend(id as 'files'); close() }}><I className="mt-0.5 h-4 w-4 text-brand" /><span><b className="block">{t as string}</b><span className="text-xs text-zinc-500">{d as string}</span></span></button>
                   })}

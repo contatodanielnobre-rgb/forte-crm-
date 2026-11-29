@@ -337,6 +337,52 @@ export const settings = pgTable("settings", {
   value: jsonb("value").notNull(),
 });
 
+// ───────────── Aprovação de carrosséis pelo cliente (link público) ─────────────
+/** Um envio para o cliente. status: AGUARDANDO | APROVADO | AJUSTES | ENCERRADO */
+export const approvals = pgTable("approvals", {
+  id: id(),
+  /** parte secreta do link: quem tem o link vê e responde */
+  token: text("token").notNull().unique(),
+  /** parte legível do link (cliente, título e dia) */
+  slug: text("slug").notNull(),
+  title: text("title").notNull(),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  clientName: text("client_name").notNull(),
+  clientPhone: text("client_phone"),
+  message: text("message"),
+  status: text("status").notNull().default("AGUARDANDO"),
+  /** aumenta a cada reenvio com correções */
+  round: integer("round").notNull().default(1),
+  createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+  viewedAt: timestamp("viewed_at", { withTimezone: true }),
+  respondedAt: timestamp("responded_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("approvals_status_idx").on(t.status, t.createdAt)]);
+
+/** Cada slide enviado. decision: PENDENTE | APROVADO | AJUSTE */
+export const approvalSlides = pgTable("approval_slides", {
+  id: id(),
+  approvalId: text("approval_id").notNull().references(() => approvals.id, { onDelete: "cascade" }),
+  carousel: integer("carousel").notNull().default(1),
+  carouselTitle: text("carousel_title"),
+  /** legenda do post, mostrada ao cliente junto do carrossel */
+  carouselCaption: text("carousel_caption"),
+  position: integer("position").notNull(),
+  /** arquivo na gaveta privada "aprovacoes" (cópia: não muda se o criador gerar outra versão) */
+  path: text("path").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  sourceImageId: text("source_image_id"),
+  decision: text("decision").notNull().default("PENDENTE"),
+  comment: text("comment"),
+  /** pedido da rodada anterior, mostrado junto da versão corrigida */
+  previousComment: text("previous_comment"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  createdAt: createdAt(),
+}, (t) => [index("approval_slides_approval_idx").on(t.approvalId, t.carousel, t.position)]);
+
 export const financeCategories = pgTable("finance_categories", {
   id: id(),
   name: text("name").notNull().unique(),

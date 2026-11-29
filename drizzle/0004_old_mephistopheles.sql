@@ -1,0 +1,1 @@
+ALTER TABLE "approval_slides" ADD COLUMN "carousel_caption" text;

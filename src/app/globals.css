@@ -48,3 +48,21 @@ body { @apply bg-bg text-fg antialiased; font-feature-settings: "cv02", "cv03", 
   .nav-item.active svg { @apply text-brand; }
 }
 .recharts-tooltip-wrapper { outline: none; }
+
+/* Página de aprovação do cliente: entradas, carimbos e o "check" desenhado */
+@keyframes apv-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes apv-next { from { opacity: 0; transform: translateX(34px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes apv-prev { from { opacity: 0; transform: translateX(-34px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes apv-pop { 0% { opacity: 0; transform: scale(.4) rotate(-12deg); } 65% { opacity: 1; transform: scale(1.12) rotate(2deg); } 100% { opacity: 1; transform: none; } }
+@keyframes apv-shake { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
+@keyframes apv-draw { to { stroke-dashoffset: 0; } }
+@keyframes apv-fall { 0% { opacity: 0; transform: translateY(-30px) rotate(0); } 12% { opacity: 1; } 100% { opacity: 0; transform: translateY(72vh) rotate(520deg); } }
+.apv-in { animation: apv-in .5s cubic-bezier(.22,.8,.24,1) both; }
+.apv-next { animation: apv-next .38s cubic-bezier(.22,.8,.24,1) both; }
+.apv-prev { animation: apv-prev .38s cubic-bezier(.22,.8,.24,1) both; }
+.apv-pop { animation: apv-pop .5s cubic-bezier(.2,1.2,.4,1) both; }
+.apv-shake { animation: apv-shake .45s ease; }
+.apv-draw { stroke-dasharray: 100; stroke-dashoffset: 100; animation: apv-draw .8s .15s cubic-bezier(.6,0,.2,1) forwards; }
+.apv-fall { animation: apv-fall 2.8s cubic-bezier(.3,.2,.6,1) forwards; }
+.apv-scroll { scrollbar-width: none; } .apv-scroll::-webkit-scrollbar { display: none; }
+@media (prefers-reduced-motion: reduce) { .apv-in, .apv-next, .apv-prev, .apv-pop, .apv-shake, .apv-draw { animation-duration: .01ms; animation-delay: 0s; } .apv-fall { display: none; } }
