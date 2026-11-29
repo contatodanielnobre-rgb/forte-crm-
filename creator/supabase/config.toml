@@ -5,3 +5,7 @@ verify_jwt = true
 
 [functions.studio-keys]
 verify_jwt = true
+
+[functions.approval-agent]
+# autenticada pelo segredo próprio (settings.agent_secret); só o CRM chama
+verify_jwt = false

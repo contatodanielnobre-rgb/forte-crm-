@@ -27,6 +27,11 @@ export async function copyFromStudio(source: string, dest: string) {
   await api("/object/copy", "POST", { bucketId: "studio", sourceKey: source, destinationBucket: BUCKET, destinationKey: dest });
 }
 
+/** devolve uma arte ajustada para a gaveta do Criador (vira a versão atual do slide) */
+export async function copyToStudio(source: string, dest: string) {
+  await api("/object/copy", "POST", { bucketId: BUCKET, sourceKey: source, destinationBucket: "studio", destinationKey: dest });
+}
+
 /** endereço para o navegador enviar um arquivo direto ao armazenamento (sem passar pela Vercel) */
 export async function signUpload(path: string) {
   const j = await api<{ url: string }>(`/object/upload/sign/${BUCKET}/${enc(path)}`, "POST", {});

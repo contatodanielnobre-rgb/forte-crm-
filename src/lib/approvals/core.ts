@@ -1,9 +1,9 @@
 /* Aprovação de carrosséis: o que o cliente pode fazer pelo link e os avisos para a equipe.
    Quem tem o link (a parte secreta) vê e responde; nada aqui depende de login. */
 import "server-only";
-import { and, asc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { db, t } from "@/db";
-import { COMMENT_MAX, COMMENT_MIN, slideLabel, type ApprovalStatus, type Decision, type PublicApproval } from "./shared";
+import { COMMENT_MAX, commentProblem, slideLabel, type ApprovalStatus, type Decision, type PublicApproval } from "./shared";
 
 export type Approval = typeof t.approvals.$inferSelect;
 export type Slide = typeof t.approvalSlides.$inferSelect;
@@ -27,14 +27,23 @@ export async function findByToken(token: string) {
 export const isExpired = (a: Approval) => a.status === "AGUARDANDO" && a.expiresAt.getTime() < Date.now();
 
 /** o que o navegador do cliente recebe: sem caminhos de arquivo nem dados internos */
-export function publicView(a: Approval, slides: Slide[]): PublicApproval {
+export async function publicView(a: Approval, slides: Slide[]): Promise<PublicApproval> {
+  const old = a.round > 1 ? await db.select().from(t.approvalSlideVersions).where(eq(t.approvalSlideVersions.approvalId, a.id)).orderBy(desc(t.approvalSlideVersions.archivedAt)) : [];
+  const back = (s: Slide) => a.round > 1 && s.changedRound === a.round;
+  const version = (s: Slide) => old.find((v) => v.slideId === s.id && v.round === a.round - 1);
+  // só vira "reaprovação" se alguma arte foi de fato trocada
+  const again = slides.some((s) => back(s) && version(s));
   return {
     title: a.title, clientName: a.clientName, message: a.message, status: a.status as ApprovalStatus, round: a.round, expired: isExpired(a),
+    again,
     slides: slides.map((s) => ({
       id: s.id, carousel: s.carousel, carouselTitle: s.carouselTitle, caption: s.carouselCaption, position: s.position, kind: s.kind === "VIDEO" ? "VIDEO" : "IMAGEM", width: s.width, height: s.height,
       decision: s.decision as Decision, comment: s.comment, previousComment: s.previousComment,
       // o ?v muda quando a imagem é trocada, para o navegador não mostrar a antiga
       src: `/api/aprovar/${a.token}/imagem/${s.id}?v=${s.path.replace(/\.\w+$/, "").slice(-10)}`,
+      changed: again && back(s),
+      adjusted: again && back(s) && !!version(s),
+      before: ((v) => (back(s) && v && v.kind === s.kind ? `/api/aprovar/${a.token}/versao/${v.id}` : null))(version(s)),
     })),
   };
 }
@@ -49,7 +58,7 @@ async function team(a: Approval) {
 }
 
 /** cria ou atualiza um aviso; o mesmo assunto volta ao topo como não lido, sem empilhar repetidos */
-async function notice(a: Approval, key: string, title: string, body: string, kind: Kind) {
+export async function notice(a: Approval, key: string, title: string, body: string, kind: Kind) {
   const ids = await team(a);
   if (!ids.length) return;
   await db.insert(t.notifications)
@@ -74,7 +83,8 @@ function assertOpen(a: Approval) {
 export async function decide(a: Approval, slideId: string, decision: "APROVADO" | "AJUSTE", comment: string) {
   assertOpen(a);
   const text = comment.trim().slice(0, COMMENT_MAX);
-  if (decision === "AJUSTE" && text.length < COMMENT_MIN) throw new ApprovalError("Conte o que precisa mudar neste slide.");
+  const problem = decision === "AJUSTE" ? commentProblem(text) : null;
+  if (problem) throw new ApprovalError(problem);
   // a condição na própria gravação impede responder depois de finalizado (duas abas abertas, por exemplo)
   const [slide] = await db.update(t.approvalSlides)
     .set({ decision, comment: decision === "AJUSTE" ? text : null, decidedAt: new Date() })

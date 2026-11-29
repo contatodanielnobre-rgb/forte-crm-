@@ -401,6 +401,8 @@ async function runOne(img: StudioImage, extra: Record<string, unknown> = {}) {
 export async function runImages(rows: StudioImage[], generationId: string, qc: QueryClient, brandId: string) {
   const refresh = () => qc.invalidateQueries({ queryKey: ['studio', 'generations', brandId] })
   const [first, ...rest] = rows
+  // o estúdio do carrossel (cor, fontes e direção de cada slide a partir do treino); se falhar, gera sem ele
+  await studioGenerate({ action: 'studio_art', generation_id: generationId }).catch(() => null)
   // Slide 1 primeiro: os demais usam a capa como referência de continuidade
   await runOne(first); refresh()
   let i = 0

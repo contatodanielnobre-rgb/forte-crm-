@@ -43,6 +43,13 @@
       "when": 1795957125987,
       "tag": "0005_aprovacao_video",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795965844586,
+      "tag": "0006_fast_wild_pack",
+      "breakpoints": true
     }
   ]
 }

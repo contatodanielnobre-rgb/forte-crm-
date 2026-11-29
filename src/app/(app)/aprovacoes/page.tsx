@@ -6,12 +6,14 @@ import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { PageHeader, Badge, Empty, Kpi } from "@/components/ui";
 import { fmtDate, fmtRelative } from "@/lib/format";
-import { MATERIAL_LABEL, publicBase, STATUS_LABEL, STATUS_TONE, type ApprovalStatus } from "@/lib/approvals/shared";
+import { approvalPath, MATERIAL_LABEL, publicBase, STATUS_LABEL, STATUS_TONE, type ApprovalStatus } from "@/lib/approvals/shared";
 import { approvalClients, listApprovals, periodRange, type ApprovalFilters } from "@/lib/approvals/list";
 import { Media } from "@/components/approval-media";
 import { signedUrls } from "@/lib/approvals/storage";
 import { cn } from "@/lib/utils";
 import { AutoRefresh } from "./auto-refresh";
+import { AutoSwitch } from "./auto-switch";
+import { autoMode } from "@/lib/approvals/agent";
 import { CopyLink } from "./copy-link";
 import { Filters } from "./filters";
 
@@ -28,7 +30,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
   const status = str(sp.status), list_view = str(sp.ver) === "lista";
   const f: ApprovalFilters = { cliente: str(sp.cliente), tipo: str(sp.tipo), periodo: str(sp.periodo), de: str(sp.de), ate: str(sp.ate) };
-  const [all, clients] = await Promise.all([listApprovals(f), approvalClients()]);
+  const [all, clients, auto] = await Promise.all([listApprovals(f), approvalClients(), autoMode()]);
   const list = status ? all.filter((a) => a.status === status) : all;
   // as abas de status mantêm os outros filtros
   const keep = new URLSearchParams(Object.entries({ ...f, ver: str(sp.ver) }).filter(([, v]) => v) as [string, string][]);
@@ -57,6 +59,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
         <Kpi label="Aprovadas" value={count("APROVADO")} icon={CheckCheck} tone="green" />
         <Kpi label={filtered ? "Envios neste filtro" : "Envios no total"} value={all.length} icon={Film} tone="blue" />
       </div>
+      <AutoSwitch on={auto} />
       <Suspense><Filters clients={clients} /></Suspense>
       {filtered && <p className="mb-3 text-sm text-muted" data-testid="filter-summary">Mostrando {list.length} {list.length === 1 ? "envio" : "envios"}{clientLabel ? <> de <b className="text-fg">{clientLabel}</b></> : ""}{f.tipo === "video" ? " com vídeo" : f.tipo === "artes" ? " com artes" : ""}{range.from || range.to ? <> · {range.from && range.to ? `de ${fmtDate(range.from + "T12:00:00")} a ${fmtDate(range.to + "T12:00:00")}` : range.from ? `a partir de ${fmtDate(range.from + "T12:00:00")}` : `até ${fmtDate(range.to + "T12:00:00")}`}</> : ""}</p>}
       <nav className="flex gap-1 overflow-x-auto border-b border-line mb-4">
@@ -113,7 +116,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
                   </div>
                   <div className="mt-auto flex gap-2">
                     <Link href={`/aprovacoes/${a.id}`} className="btn-secondary btn-sm flex-1">Abrir</Link>
-                    {state !== "ENCERRADO" && <CopyLink path={`/aprovar/${a.slug}/${a.token}`} base={publicBase()} />}
+                    {state !== "ENCERRADO" && <CopyLink path={approvalPath(a)} base={publicBase()} />}
                   </div>
                 </div>
               </li>

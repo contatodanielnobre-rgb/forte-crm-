@@ -167,7 +167,7 @@ export function buildPrompt(o: {
   const body = text.split(/\n+/).filter(Boolean).length > 1 || text.length > 90;
   return [
     `Você é o diretor de arte da agência Forte Company, criando uma peça para Instagram da marca "${o.brandName}".`,
-    o.base ? `# DIRETRIZES GERAIS DA AGÊNCIA (valem quando a marca não disser o contrário)\n${clip(o.base, 5000)}` : "",
+    o.base ? `# DIRETRIZES GERAIS DA AGÊNCIA (valem quando a marca não disser o contrário)\n${clip(o.base, o.brand ? 5000 : 12000)}` : "",
     o.brand ? `# SKILL DA MARCA "${o.brandName}" (tem prioridade; use SOMENTE esta marca, nunca elementos de outras empresas)\n${clip(o.brand, 9000)}` : "",
     `# TAREFA`,
     o.kind === "carousel"

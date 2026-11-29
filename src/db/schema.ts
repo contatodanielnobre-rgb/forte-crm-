@@ -357,6 +357,8 @@ export const approvals = pgTable("approvals", {
   viewedAt: timestamp("viewed_at", { withTimezone: true }),
   respondedAt: timestamp("responded_at", { withTimezone: true }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  /** ficha ("estúdio") dos carrosséis enviados do computador, feita pela IA uma vez e reaproveitada: { "1": {...} } */
+  studio: jsonb("studio"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index("approvals_status_idx").on(t.status, t.createdAt), index("approvals_client_idx").on(t.clientId, t.createdAt)]);
@@ -381,9 +383,58 @@ export const approvalSlides = pgTable("approval_slides", {
   comment: text("comment"),
   /** pedido da rodada anterior, mostrado junto da versão corrigida */
   previousComment: text("previous_comment"),
+  /** rodada em que este slide voltou alterado para o cliente (a reaprovação abre direto nele) */
+  changedRound: integer("changed_round"),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
   createdAt: createdAt(),
 }, (t) => [index("approval_slides_approval_idx").on(t.approvalId, t.carousel, t.position)]);
+
+/** Versões antigas dos slides: nada é apagado quando uma imagem é trocada. */
+export const approvalSlideVersions = pgTable("approval_slide_versions", {
+  id: id(),
+  approvalId: text("approval_id").notNull().references(() => approvals.id, { onDelete: "cascade" }),
+  slideId: text("slide_id").notNull().references(() => approvalSlides.id, { onDelete: "cascade" }),
+  path: text("path").notNull(),
+  kind: text("kind").notNull().default("IMAGEM"),
+  width: integer("width"),
+  height: integer("height"),
+  /** rodada em que esta versão saiu de cena */
+  round: integer("round").notNull(),
+  /** o que o cliente pediu e levou à troca */
+  request: text("request"),
+  /** IA | EQUIPE */
+  by: text("replaced_by").notNull().default("EQUIPE"),
+  archivedAt: createdAt(),
+}, (t) => [index("approval_versions_idx").on(t.approvalId, t.archivedAt)]);
+
+/** Um ajuste feito pela IA em um slide. status: FILA | ANALISANDO | GERANDO | CONFERINDO | PRONTA | HUMANO | FALHOU | ENVIADA | DESCARTADA */
+export const approvalRevisions = pgTable("approval_revisions", {
+  id: id(),
+  approvalId: text("approval_id").notNull().references(() => approvals.id, { onDelete: "cascade" }),
+  slideId: text("slide_id").notNull().references(() => approvalSlides.id, { onDelete: "cascade" }),
+  round: integer("round").notNull(),
+  status: text("status").notNull().default("FILA"),
+  request: text("request").notNull(),
+  /** orientação extra da equipe quando pede de novo */
+  extra: text("extra"),
+  /** o passo a passo mostrado na tela: [{ key, state, note, at }] */
+  steps: jsonb("steps").notNull().default([]),
+  plan: jsonb("plan"),
+  check: jsonb("qa"),
+  beforePath: text("before_path").notNull(),
+  resultPath: text("result_path"),
+  resultWidth: integer("result_width"),
+  resultHeight: integer("result_height"),
+  attempts: integer("attempts").notNull().default(0),
+  failures: integer("failures").notNull().default(0),
+  costUsd: numeric("cost_usd", { precision: 10, scale: 4 }).notNull().default("0"),
+  error: text("error"),
+  /** endereço do CRM que a função de IA avisa quando termina */
+  callback: text("callback"),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("approval_revisions_idx").on(t.approvalId, t.createdAt), index("approval_revisions_status_idx").on(t.status)]);
 
 export const financeCategories = pgTable("finance_categories", {
   id: id(),

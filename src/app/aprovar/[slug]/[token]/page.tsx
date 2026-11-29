@@ -18,7 +18,7 @@ export default async function ApprovalPage({ params }: { params: Promise<{ slug:
   const { token } = await params;
   const a = await findByToken(token);
   if (!a) return <Unavailable />;
-  const data = publicView(a, await slidesOf(a.id));
+  const data = await publicView(a, await slidesOf(a.id));
   const staff = !!(await getSession());
   return <Review token={token} initial={data} staff={staff} />;
 }

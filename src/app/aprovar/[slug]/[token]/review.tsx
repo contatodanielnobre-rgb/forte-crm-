@@ -2,9 +2,9 @@
 /* A revisão do cliente: um carrossel por vez, passando os slides para o lado. Ele marca o slide de que não gostou
    (dizendo o motivo), aprova o carrossel depois de ver todos e, no fim, finaliza. Cada marcação é salva na hora. */
 import * as React from "react";
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCheck, ChevronLeft, ChevronRight, Eye, Loader2, Maximize2, PencilLine, RefreshCw, Send, ThumbsDown, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCheck, ChevronLeft, ChevronRight, Eye, History, LayoutGrid, Loader2, Maximize2, PencilLine, RefreshCw, Send, Sparkles, ThumbsDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { COMMENT_MAX, COMMENT_MIN, slideLabel, type PublicApproval, type PublicSlide } from "@/lib/approvals/shared";
+import { COMMENT_MAX, commentProblem, slideLabel, type PublicApproval, type PublicSlide } from "@/lib/approvals/shared";
 import { Brand, Unavailable } from "./parts";
 import { Media } from "@/components/approval-media";
 
@@ -20,6 +20,8 @@ const group = (slides: PublicSlide[]): Carousel[] => {
   return [...map.values()].sort((a, b) => a.n - b.n);
 };
 const answered = (c: Carousel) => c.slides.every((s) => s.decision !== "PENDENTE");
+/** na reaprovação o cliente passa só pelo que voltou ajustado (a não ser que peça para ver tudo) */
+const onlyChanged = (slides: PublicSlide[]) => slides.filter((s) => s.changed);
 const changesOf = (list: PublicSlide[]) => list.filter((s) => s.decision === "AJUSTE");
 const ratio = (s: PublicSlide) => (s.width && s.height ? s.width / s.height : 4 / 5);
 
@@ -28,12 +30,19 @@ const light = "inline-flex h-12 items-center justify-center gap-2 rounded-2xl bo
 
 export function Review({ token, initial, staff }: { token: string; initial: PublicApproval; staff: boolean }) {
   const [data, setData] = React.useState(initial);
-  const carousels = React.useMemo(() => group(data.slides), [data.slides]);
-  const many = carousels.length > 1;
+  const [showAll, setShowAll] = React.useState(false);
+  const [gallery, setGallery] = React.useState(false);
+  const [old, setOld] = React.useState(false);
+  const focus = data.again && !showAll;
+  const full = React.useMemo(() => group(data.slides), [data.slides]);
+  const carousels = React.useMemo(() => (focus ? group(onlyChanged(data.slides)) : full), [data.slides, focus, full]);
+  const many = full.length > 1;
   const total = data.slides.length, replied = data.slides.filter((s) => s.decision !== "PENDENTE").length;
+  const changedList = onlyChanged(data.slides), checked = changedList.filter((s) => s.decision !== "PENDENTE").length;
+  const sizeOf = (n: number) => full.find((c) => c.n === n)?.slides.length ?? 0;
   const first = Math.max(0, carousels.findIndex((c) => !answered(c)));
-  const [screen, setScreen] = React.useState<Screen>(initial.status !== "AGUARDANDO" ? "done" : initial.slides.every((s) => s.decision === "PENDENTE") ? "welcome" : initial.slides.every((s) => s.decision !== "PENDENTE") ? "summary" : "review");
-  const [pos, setPos] = React.useState({ c: first, s: 0, dir: 1 });
+  const [screen, setScreen] = React.useState<Screen>(initial.status !== "AGUARDANDO" ? "done" : initial.slides.every((s) => s.decision !== "PENDENTE") ? "summary" : !initial.again && initial.slides.every((s) => s.decision === "PENDENTE") ? "welcome" : "review");
+  const [pos, setPos] = React.useState(() => ({ c: first, s: initial.again ? Math.max(0, carousels[first]?.slides.findIndex((x) => x.decision === "PENDENTE") ?? 0) : 0, dir: 1 }));
   const [seen, setSeen] = React.useState<Set<string>>(() => new Set(initial.slides.filter((s) => s.decision !== "PENDENTE").map((s) => s.id)));
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const [writing, setWriting] = React.useState<string | null>(null);
@@ -50,7 +59,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
   const seenCount = car?.slides.filter((s) => seen.has(s.id)).length ?? 0;
   const allSeen = !!car && seenCount === car.slides.length;
 
-  const go = React.useCallback((c: number, s: number, dir: number) => { window.clearTimeout(timer.current); setWriting(null); setError(null); setPos({ c, s, dir }); }, []);
+  const go = React.useCallback((c: number, s: number, dir: number) => { window.clearTimeout(timer.current); setWriting(null); setError(null); setOld(false); setPos({ c, s, dir }); }, []);
   const step = React.useCallback((d: number) => {
     if (!car) return;
     const s = pos.s + d;
@@ -67,13 +76,13 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
 
   React.useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setZoom(false);
-      if (screen !== "review" || /INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return;
+      if (e.key === "Escape") { setZoom(false); setGallery(false); }
+      if (screen !== "review" || gallery || /INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName)) return;
       if (e.key === "ArrowRight") step(1);
       if (e.key === "ArrowLeft") step(-1);
     };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
-  }, [screen, step]);
+  }, [screen, step, gallery]);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const apply = React.useCallback((next: PublicApproval) => { setData(next); if (next.status !== "AGUARDANDO") setScreen("done"); }, []);
@@ -97,8 +106,17 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
     document.addEventListener("visibilitychange", back); return () => document.removeEventListener("visibilitychange", back);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** abre um slide específico; se ele não está na lista "só o que mudou", passa a mostrar tudo */
+  const openSlide = (id: string, all = showAll) => {
+    const wide = all || !data.again || !data.slides.find((s) => s.id === id)?.changed;
+    const list = wide ? full : group(onlyChanged(data.slides));
+    const c = Math.max(0, list.findIndex((x) => x.slides.some((s) => s.id === id)));
+    if (data.again) setShowAll(wide);
+    go(c, Math.max(0, list[c].slides.findIndex((s) => s.id === id)), 1);
+    setGallery(false); setScreen("review"); window.scrollTo({ top: 0 });
+  };
   const afterCarousel = (next: PublicApproval) => {
-    const list = group(next.slides);
+    const list = group(focus ? onlyChanged(next.slides) : next.slides);
     const after = list.findIndex((c, i) => i > pos.c && !answered(c)), any = list.findIndex((c) => !answered(c));
     const target = after >= 0 ? after : any;
     if (target >= 0) { go(target, 0, 1); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -109,20 +127,21 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
     if (!slide || busy) return;
     const next = await run("ok", { action: "marcar", slideId: slide.id, decision: "APROVADO" });
     if (!next) return;
-    setWriting(null);
+    setWriting(null); setOld(false);
     // mostra o carimbo e segue para o próximo
     if (pos.s < car.slides.length - 1) timer.current = window.setTimeout(() => go(pos.c, pos.s + 1, 1), 650);
   };
   const openChange = () => {
     if (!slide) return;
     window.clearTimeout(timer.current);
+    setOld(false);
     setDrafts((d) => ({ ...d, [slide.id]: d[slide.id] ?? slide.comment ?? "" })); setWriting(slide.id);
     window.setTimeout(() => area.current?.focus({ preventScroll: false }), 380);
   };
   const sendChange = async () => {
     if (!slide || busy) return;
     const text = (drafts[slide.id] ?? "").trim();
-    if (text.length < COMMENT_MIN) { setShake((n) => n + 1); area.current?.focus(); return; }
+    if (commentProblem(text)) { setShake((n) => n + 1); area.current?.focus(); return; }
     const next = await run("change", { action: "marcar", slideId: slide.id, decision: "AJUSTE", comment: text });
     if (!next) return;
     setWriting(null);
@@ -149,10 +168,10 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
         <Brand className="h-14 -ml-2 sm:h-[68px]" />
         <div className="min-w-0 text-right">
           <p className="truncate text-[13px] font-semibold text-zinc-900 sm:text-[15px]">{data.title}</p>
-          <p className="text-[12px] text-zinc-500" data-testid="apv-progress">{screen === "done" ? "Respondido" : `${replied} de ${total} slides respondidos`}</p>
+          <p className="text-[12px] text-zinc-500" data-testid="apv-progress">{screen === "done" ? "Respondido" : data.again ? `${checked} de ${changedList.length} ${changedList.length === 1 ? "ajuste conferido" : "ajustes conferidos"}` : `${replied} de ${total} slides respondidos`}</p>
         </div>
       </div>
-      <div className="h-[3px] w-full bg-zinc-100"><div className="h-full bg-brand transition-[width] duration-700 ease-out" style={{ width: `${screen === "done" ? 100 : (replied / total) * 100}%` }} /></div>
+      <div className="h-[3px] w-full bg-zinc-100"><div className="h-full bg-brand transition-[width] duration-700 ease-out" style={{ width: `${screen === "done" ? 100 : data.again ? (checked / changedList.length) * 100 : (replied / total) * 100}%` }} /></div>
     </header>
   );
   const shell = (children: React.ReactNode, test: string) => (
@@ -162,9 +181,38 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
       {children}
       {zoom && (
         <button type="button" onClick={() => setZoom(false)} aria-label="Fechar imagem ampliada" className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-3" data-testid="apv-zoom">
-          <Media kind={slide.kind} src={slide.src} alt="" className="apv-pop max-h-full max-w-full rounded-lg object-contain" />
+          <Media kind={slide.kind} src={old && slide.before ? slide.before : slide.src} alt="" className="apv-pop max-h-full max-w-full rounded-lg object-contain" />
           <X className="absolute right-4 top-4 h-7 w-7 text-white" />
         </button>
+      )}
+      {gallery && (
+        <div className="fixed inset-0 z-40 overflow-y-auto bg-white" role="dialog" aria-modal="true" aria-label="Todos os slides juntos" data-testid="apv-gallery">
+          <div className="sticky top-0 z-10 border-b border-zinc-100 bg-white">
+            <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+              <div><h2 className="text-[18px] font-semibold tracking-tight">Todos os slides juntos</h2><p className="text-[12.5px] text-zinc-500">Os ajustados têm o selo vermelho. Toque em um slide para abrir.</p></div>
+              <button type="button" onClick={() => setGallery(false)} className={cn(light, "!h-11 border-zinc-300 text-zinc-700 hover:border-zinc-900")} data-testid="apv-gallery-close"><X className="h-4 w-4" />Fechar</button>
+            </div>
+          </div>
+          <div className="mx-auto max-w-5xl px-4 pb-16 sm:px-6">
+            {full.map((c) => (
+              <section key={c.n} className="mt-6">
+                <h3 className="text-[15px] font-semibold">{many ? `Carrossel ${c.n}` : "Carrossel"}{c.title ? ` · ${c.title}` : ""}</h3>
+                <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                  {c.slides.map((s) => (
+                    <li key={s.id}>
+                      <button type="button" onClick={() => openSlide(s.id)} className={cn("apv-in relative block w-full overflow-hidden rounded-2xl bg-zinc-100 transition hover:-translate-y-0.5", s.changed ? "ring-[2.5px] ring-brand ring-offset-2" : "ring-1 ring-black/10 hover:ring-2 hover:ring-zinc-900")} style={{ aspectRatio: ratio(s) }} aria-label={`Abrir ${slideLabel(s, many)}`} data-testid="apv-gallery-slide" data-changed={s.changed}>
+                        <Media kind={s.kind} src={s.src} alt="" loading="lazy" className="h-full w-full object-cover" />
+                        <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[11.5px] font-semibold text-white">{s.position}</span>
+                        {s.changed && <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-1 text-[11.5px] font-bold text-white shadow-lg"><Sparkles className="h-3 w-3" />{s.adjusted ? "Ajustado" : "Rever"}</span>}
+                        <Mark s={s} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -237,17 +285,18 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
       <main className="mx-auto max-w-3xl px-4 pb-40 pt-7 sm:px-6">
         <h1 className="apv-in text-[27px] font-semibold tracking-tight sm:text-[34px]">Confira antes de enviar</h1>
         <p className="apv-in mt-1.5 text-[15px] text-zinc-500" style={{ animationDelay: "60ms" }}>{missing ? `Falta responder ${missing} ${missing === 1 ? "slide" : "slides"}.` : changes.length ? `${total - changes.length} aprovados e ${changes.length} com ajuste. Toque em um slide para mudar a resposta.` : "Tudo aprovado. Toque em um slide se quiser mudar a resposta."}</p>
-        {carousels.map((c, ci) => (
+        {full.map((c, ci) => (
           <section key={c.n} className="apv-in mt-6 rounded-3xl border border-zinc-200 p-4 sm:p-5" style={{ animationDelay: `${110 + ci * 70}ms` }}>
             <div className="flex items-center justify-between gap-3">
               <h2 className="min-w-0 truncate text-[16px] font-semibold">{many ? `Carrossel ${c.n}` : "Carrossel"}{c.title ? ` · ${c.title}` : ""}</h2>
               <span className={cn("shrink-0 rounded-full px-3 py-1 text-[12px] font-semibold", !answered(c) ? "bg-amber-100 text-amber-800" : changesOf(c.slides).length ? "bg-brand/10 text-brand" : "bg-emerald-100 text-emerald-700")}>{!answered(c) ? "Falta responder" : changesOf(c.slides).length ? `${changesOf(c.slides).length} ajuste${changesOf(c.slides).length > 1 ? "s" : ""}` : "Aprovado"}</span>
             </div>
             <ul className="apv-scroll mt-3 flex gap-2.5 overflow-x-auto pb-1">
-              {c.slides.map((s, si) => (
+              {c.slides.map((s) => (
                 <li key={s.id} className="shrink-0">
-                  <button type="button" onClick={() => { go(ci, si, 1); setScreen("review"); window.scrollTo({ top: 0 }); }} className="relative block w-[78px] overflow-hidden rounded-xl bg-zinc-100 ring-1 ring-black/10 transition hover:ring-2 hover:ring-brand sm:w-[92px]" style={{ aspectRatio: ratio(s) }} aria-label={`Rever ${slideLabel(s, many)}`} data-testid="apv-sum-slide">
+                  <button type="button" onClick={() => openSlide(s.id)} className="relative block w-[78px] overflow-hidden rounded-xl bg-zinc-100 ring-1 ring-black/10 transition hover:ring-2 hover:ring-brand sm:w-[92px]" style={{ aspectRatio: ratio(s) }} aria-label={`Rever ${slideLabel(s, many)}`} data-testid="apv-sum-slide">
                     <Media kind={s.kind} src={s.src} alt="" loading="lazy" className="h-full w-full object-cover" />
+                    {s.adjusted && <span className="absolute inset-x-0 top-0 bg-brand py-0.5 text-[10px] font-bold text-white">Ajustado</span>}
                     <Mark s={s} />
                   </button>
                 </li>
@@ -272,7 +321,19 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
   const change = changesOf(car.slides).length, done = answered(car), isWriting = writing === slide.id, text = drafts[slide.id] ?? "";
   const nextOpen = carousels.some((c, i) => i !== pos.c && !answered(c));
   return shell(
-    <main className={cn("mx-auto max-w-6xl px-0 sm:px-6 lg:pb-12", isWriting ? "pb-[420px]" : "pb-[250px]", many ? "[--apv-off:352px] lg:[--apv-off:330px]" : "[--apv-off:298px] lg:[--apv-off:275px]")}>
+    <main className={cn("mx-auto max-w-6xl px-0 sm:px-6 lg:pb-12", isWriting ? "pb-[420px]" : "pb-[250px]", data.again ? (many ? "[--apv-off:430px] lg:[--apv-off:408px]" : "[--apv-off:376px] lg:[--apv-off:353px]") : many ? "[--apv-off:352px] lg:[--apv-off:330px]" : "[--apv-off:298px] lg:[--apv-off:275px]")}>
+      {data.again && (
+        <div className="apv-in mx-4 mt-3.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border border-brand/25 bg-brand/[.05] px-3.5 py-2.5 sm:mx-0" data-testid="apv-again" data-focus={focus}>
+          <p className="min-w-0 text-[13px] leading-snug text-zinc-600">
+            <b className="flex items-center gap-1.5 text-[14px] text-brand"><Sparkles className="h-4 w-4" />Fizemos os seus ajustes</b>
+            {focus ? `Mostrando só ${changedList.length === 1 ? "o slide que voltou para você" : `os ${changedList.length} slides que voltaram para você`}.` : "Mostrando o carrossel inteiro."}
+          </p>
+          <div className="flex gap-2">
+            {!focus && <button type="button" onClick={() => openSlide(changedList.find((x) => x.decision === "PENDENTE")?.id ?? changedList[0].id, false)} className={cn(light, "!h-10 !text-[13px] border-brand/40 text-brand")} data-testid="apv-only-changed">Só os ajustados</button>}
+            <button type="button" onClick={() => setGallery(true)} className={cn(light, "!h-10 !text-[13px] border-zinc-300 text-zinc-800 hover:border-zinc-900")} data-testid="apv-see-all"><LayoutGrid className="h-4 w-4" />Ver todos os slides juntos</button>
+          </div>
+        </div>
+      )}
       {many && (
         <nav aria-label="Carrosséis" className="apv-scroll flex gap-2 overflow-x-auto px-4 pt-3.5 sm:px-0">
           {carousels.map((c, i) => {
@@ -295,10 +356,15 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
             onPointerUp={(e) => { if (swipe.current === null) return; const d = e.clientX - swipe.current; swipe.current = null; if (Math.abs(d) > 45) step(d < 0 ? 1 : -1); else if (slide.kind !== "VIDEO" && (e.target as HTMLElement).closest("[data-slide]")) setZoom(true); }}>
             <figure key={slide.id} data-slide data-testid="apv-slide" data-decision={slide.decision} data-kind={slide.kind} className={cn("relative overflow-hidden rounded-[22px] bg-zinc-100 shadow-[0_34px_70px_-34px_rgba(0,0,0,.5)] ring-1 ring-black/5", pos.dir >= 0 ? "apv-next" : "apv-prev", slide.kind !== "VIDEO" && "cursor-zoom-in")}
               style={{ aspectRatio: ratio(slide), width: `min(100%, calc((100dvh - var(--apv-off)) * ${ratio(slide)}), 640px)`, minWidth: "min(100%, 240px)" }}>
-              <Media kind={slide.kind} src={slide.src} play alt={`${slideLabel(slide, many)}${car.title ? ` de ${car.title}` : ""}`} draggable={false} className="h-full w-full object-contain" />
-              <figcaption className="absolute left-3 top-3 rounded-full bg-black/75 px-3 py-1 text-[12.5px] font-semibold tabular-nums text-white" data-testid="apv-counter">{slide.position} / {car.slides.length}</figcaption>
+              <Media key={old ? "antes" : "agora"} kind={slide.kind} src={old && slide.before ? slide.before : slide.src} play alt={`${slideLabel(slide, many)}${car.title ? ` de ${car.title}` : ""}${old ? " (versão anterior)" : ""}`} draggable={false} className={cn("h-full w-full object-contain", old && "apv-in")} />
+              <figcaption className="absolute left-3 top-3 rounded-full bg-black/75 px-3 py-1 text-[12.5px] font-semibold tabular-nums text-white" data-testid="apv-counter">{slide.position} / {sizeOf(car.n)}</figcaption>
               {slide.kind !== "VIDEO" && <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white"><Maximize2 className="h-4 w-4" /></span>}
-              {slide.decision !== "PENDENTE" && (
+              {(old || (slide.changed && slide.decision === "PENDENTE")) && (
+                <span className={cn("apv-pop absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full py-1.5 pl-2.5 pr-3.5 text-[13px] font-bold text-white shadow-lg", old ? "bg-black/80" : "bg-brand")} data-testid="apv-version">
+                  {old ? <History className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}{old ? "Como estava" : slide.adjusted ? "Ajustado" : "Rever"}
+                </span>
+              )}
+              {!old && slide.decision !== "PENDENTE" && (
                 <span key={slide.decision} className={cn("apv-pop absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full py-1.5 pl-2.5 pr-3.5 text-[13px] font-bold text-white shadow-lg", slide.decision === "APROVADO" ? "bg-emerald-500" : "bg-brand")} data-testid="apv-stamp">
                   {slide.decision === "APROVADO" ? <Check className="h-4 w-4" strokeWidth={3} /> : <PencilLine className="h-4 w-4" />}{slide.decision === "APROVADO" ? "Aprovado" : "Ajuste pedido"}
                 </span>
@@ -323,11 +389,16 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
         {/* a resposta */}
         <aside className="min-w-0">
           <div className="mt-4 px-4 sm:px-0 lg:sticky lg:top-[108px] lg:mt-0">
-            <p className="text-[12px] font-semibold uppercase tracking-[.16em] text-brand">{many ? `Carrossel ${car.n} de ${carousels.length}` : "Seu carrossel"}</p>
-            <h1 className="mt-1 text-[21px] font-semibold leading-tight tracking-tight sm:text-[24px]">{car.title || `Slide ${slide.position} de ${car.slides.length}`}</h1>
+            <p className="text-[12px] font-semibold uppercase tracking-[.16em] text-brand">{many ? `Carrossel ${car.n} de ${full.length}` : "Seu carrossel"}</p>
+            <h1 className="mt-1 text-[21px] font-semibold leading-tight tracking-tight sm:text-[24px]">{car.title || `Slide ${slide.position} de ${sizeOf(car.n)}`}</h1>
             {car.caption && <Caption text={car.caption} />}
             {slide.previousComment && (
               <p className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-[13.5px] leading-relaxed text-amber-900" data-testid="apv-before"><b>Você pediu na versão anterior:</b> <span className="whitespace-pre-line break-words">{slide.previousComment}</span></p>
+            )}
+            {slide.before && (
+              <button type="button" onClick={() => setOld(!old)} aria-pressed={old} className={cn(light, "mt-2.5 !h-11 w-full !text-[13.5px]", old ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300 text-zinc-700 hover:border-zinc-900")} data-testid="apv-compare">
+                <History className="h-4 w-4" />{old ? "Voltar para a versão nova" : "Ver como estava antes"}
+              </button>
             )}
 
             <div className="fixed inset-x-0 bottom-0 z-20 max-h-[78dvh] overflow-y-auto border-t border-zinc-200 bg-white px-4 pb-[max(10px,env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-18px_40px_-26px_rgba(0,0,0,.4)] lg:static lg:max-h-none lg:overflow-visible lg:border-0 lg:p-0 lg:shadow-none" data-testid="apv-dock">
@@ -355,10 +426,10 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
                     <textarea id="apv-comment" ref={area} value={text} onChange={(e) => setDrafts((d) => ({ ...d, [slide.id]: e.target.value }))} maxLength={COMMENT_MAX} rows={3} tabIndex={isWriting ? 0 : -1} required
                       placeholder="Ex.: trocar a frase do título, usar outra foto, a cor não combinou…" data-testid="apv-comment"
                       className="mt-2 w-full resize-y rounded-2xl border border-zinc-300 bg-white p-3.5 text-[16px] leading-relaxed text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-brand focus:ring-4 focus:ring-brand/15" />
-                    {shake > 0 && text.trim().length < COMMENT_MIN && <p className="mt-1 text-[13px] font-medium text-brand" role="alert" data-testid="apv-required">Conte o motivo para a gente conseguir ajustar.</p>}
+                    {shake > 0 && commentProblem(text) && <p className="mt-1 text-[13px] font-medium text-brand" role="alert" data-testid="apv-required">{commentProblem(text)}</p>}
                     <div className="mt-2.5 flex gap-2.5">
                       <button type="button" onClick={() => { setWriting(null); setError(null); }} tabIndex={isWriting ? 0 : -1} className={cn(light, "border-zinc-300 text-zinc-600 hover:border-zinc-900")} data-testid="apv-cancel">Cancelar</button>
-                      <button type="button" onClick={() => void sendChange()} disabled={!!busy} tabIndex={isWriting ? 0 : -1} className={cn(solid, "!h-12 !text-[14.5px]", text.trim().length < COMMENT_MIN && "!bg-zinc-200 !text-zinc-500 !shadow-none")} data-testid="apv-send">
+                      <button type="button" onClick={() => void sendChange()} disabled={!!busy} tabIndex={isWriting ? 0 : -1} className={cn(solid, "!h-12 !text-[14.5px]", !!commentProblem(text) && "!bg-zinc-200 !text-zinc-500 !shadow-none")} data-testid="apv-send">
                         {busy === "change" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" strokeWidth={3} />}Enviar ajuste
                       </button>
                     </div>
@@ -370,7 +441,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
             {error && <div className="mx-auto mt-2 max-w-xl lg:max-w-none"><Problem error={error} /></div>}
             <div className={cn("mx-auto mt-2 max-w-xl lg:mt-3 lg:max-w-none lg:pt-3", isWriting && "max-lg:hidden")}>
               <div className="mb-1.5 flex items-center justify-between gap-3 text-[12.5px] text-zinc-500 lg:mb-2 lg:text-[13px]">
-                <span className="inline-flex items-center gap-1.5"><Eye className="h-4 w-4" />{allSeen ? "Você viu todos os slides" : `Você viu ${seenCount} de ${car.slides.length} slides`}</span>
+                <span className="inline-flex items-center gap-1.5"><Eye className="h-4 w-4" />{allSeen ? (focus ? "Você viu o que mudou" : "Você viu todos os slides") : `Você viu ${seenCount} de ${car.slides.length} ${focus ? "ajustados" : "slides"}`}</span>
                 {change > 0 && <span className="font-semibold text-brand">{change} com ajuste</span>}
               </div>
               {done ? (
@@ -380,7 +451,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
               ) : (
                 <button type="button" onClick={() => (allSeen ? void approveCarousel() : step(pos.s < car.slides.length - 1 ? 1 : 0))} disabled={!!busy || (!allSeen && pos.s === car.slides.length - 1)} className={cn(solid, !allSeen && "!bg-zinc-900 !shadow-none hover:!bg-black")} data-testid="apv-carousel" data-ready={allSeen}>
                   {busy === "carousel" ? <Loader2 className="h-5 w-5 animate-spin" /> : allSeen ? <CheckCheck className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
-                  {!allSeen ? "Veja todos os slides para aprovar" : change ? `Concluir carrossel com ${change} ajuste${change > 1 ? "s" : ""}` : "Aprovar carrossel"}
+                  {!allSeen ? (focus ? "Veja os ajustados para aprovar" : "Veja todos os slides para aprovar") : change ? `Concluir carrossel com ${change} ajuste${change > 1 ? "s" : ""}` : focus ? (car.slides.length === 1 ? "Aprovar o ajuste" : "Aprovar os ajustes") : "Aprovar carrossel"}
                 </button>
               )}
               {!done && allSeen && change > 0 && <p className="mt-1.5 text-center text-[12px] text-zinc-500">Os outros slides ficam aprovados.</p>}

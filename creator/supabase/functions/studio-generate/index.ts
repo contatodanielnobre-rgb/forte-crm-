@@ -29,6 +29,8 @@ import { fetchSite } from "../_shared/site.ts";
 import { clampBody, copied, pathAllowed, publicError, UNAVAILABLE } from "../_shared/guard.ts";
 import { issueInMessage, watchProviders } from "../_shared/provider-watch.ts";
 import { openaiImage, costFromUsage as usageCost } from "../_shared/openai-image.ts";
+import { artBlock, type Art } from "../_shared/art.ts";
+import { carouselStudio } from "../_shared/art-build.ts";
 import { DESCRIBE_SYSTEM, describePrompt, isCast, selectImageRefs, transcribeAudio, vocabularyPrompt, type Attachment, type CastItem, type CompetitorPlan, type LogoPlan } from "../_shared/elements.ts";
 import { ANALYZE_SYSTEM, sanitizePlan, sanitizeStyle, videoPlanSystem, videoPlanUser, type VideoPlanInput } from "../_shared/video.ts";
 import { brandImportIntro, brandImportSystem, filterImportColors } from "../_shared/import.ts";
@@ -310,7 +312,7 @@ Deno.serve(async (req) => {
 const ADMIN_ONLY = new Set(["train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
 const TEXT_ACTIONS = new Set(["thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
-const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
+const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
 /** ação de imagem → tabela, campo do id e tabela "mãe", que guarda a qualidade escolhida */
 const IMAGE_ROWS: Record<string, [string, string, string]> = {
   image: ["studio_images", "image_id", "studio_generations"], edit: ["studio_images", "image_id", "studio_generations"],
@@ -442,6 +444,7 @@ async function route(ctx: Ctx, action: string, body: Record<string, unknown>): P
     if (action === "image" || action === "edit") return await generateImage(ctx, body, action === "edit");
     if (action === "plan") return await plan(ctx, body);
     if (action === "enhance") return await enhance(ctx, body);
+    if (action === "studio_art") return await prepareArt(ctx, body);
     if (action === "route_brief") return await routeBrief(ctx, body);
     if (action === "train") return await train(ctx, body);
     if (action === "ideate") return await ideate(ctx, body);
@@ -518,6 +521,29 @@ async function rollup(ctx: Ctx, generationId: string) {
   await ctx.admin.from("studio_generations").update({ status }).eq("id", generationId);
 }
 
+/** O "estúdio" do carrossel: sistema visual e direção de cada slide, feitos uma vez por um diretor de arte que vê as
+ *  referências do treino. Se algo falhar, a geração segue sem a ficha (nunca trava por causa dela). */
+async function prepareArt(ctx: Ctx, body: Record<string, unknown>) {
+  const { data: gen } = await ctx.asCaller.from("studio_generations").select("*").eq("id", String(body.generation_id ?? "")).maybeSingle();
+  if (!gen) throw new Fail("Geração não encontrada ou sem permissão.", 404);
+  if (gen.kind !== "carousel" && gen.kind !== "static") return { ready: false };
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("*").eq("id", gen.brand_id).maybeSingle();
+  if (!brand) throw new Fail("Marca não encontrada.", 404);
+  const { data: base } = await ctx.admin.from("studio_brands").select("id, skill_doc").eq("is_base", true).maybeSingle();
+  try {
+    // a ficha fica só no servidor: quem pede recebe apenas "pronta" ou não
+    return { ready: !!(await carouselStudio({ admin: ctx.admin, gen, brand, base, download: (path) => download(ctx, path), key: () => textKey(ctx), timeoutMs: 100_000 })) };
+  } catch (e) {
+    // sem a ficha a geração segue como antes (nunca trava por causa dela)
+    console.warn("ficha do carrossel", e instanceof Error ? e.message : String(e));
+    return { ready: false };
+  }
+}
+async function savedArt(ctx: Ctx, generationId: string): Promise<Art | null> {
+  const { data } = await ctx.admin.from("studio_art").select("data").eq("generation_id", generationId).maybeSingle();
+  return (data?.data as Art | undefined) ?? null;
+}
+
 async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: boolean) {
   const id = String(body.image_id ?? "");
   const { data: img } = await ctx.asCaller.from("studio_images").select("*").eq("id", id).single();
@@ -536,7 +562,7 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
     const caps = (model.capabilities ?? {}) as Record<string, boolean>;
 
     // Skill base + skill da marca (e só dela)
-    const { data: base } = await ctx.admin.from("studio_brands").select("skill_doc").eq("is_base", true).maybeSingle();
+    const { data: base } = await ctx.admin.from("studio_brands").select("id, skill_doc").eq("is_base", true).maybeSingle();
     const brandDoc = brand.is_base ? null : brand.skill_doc;
     const baseDoc = brand.is_base ? brand.skill_doc : base?.skill_doc;
 
@@ -547,6 +573,8 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
     const competitor = ((gen.meta as Record<string, unknown> | null)?.competitor ?? null) as CompetitorPlan | null;
     let hasPrev = false;
     let edit: GenInput["edit"];
+    const art = !isEdit && caps.refs && (gen.kind === "carousel" || gen.kind === "static") ? await savedArt(ctx, gen.id) : null;
+    let hasStyleRefs = false, hasCast = false;
     if (isEdit) {
       if (!caps.edit) throw new Fail(`${model.name} não suporta edição. Escolha um modelo com edição (ex.: GPT Image 2.5).`);
       const { data: parent } = await ctx.asCaller.from("studio_images").select("storage_path").eq("id", img.parent_id).single();
@@ -556,20 +584,32 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
       if (body.annotated_b64) edit.annotated = { name: "annotated.jpg", mime: "image/jpeg", bytes: b64ToBytes(String(body.annotated_b64)) };
     } else if (caps.refs) {
       const ids: string[] = img.ref_asset_ids ?? [];
-      const { data: all } = await ctx.admin.from("studio_assets").select("id, kind, storage_path, thumb_path, favorite, tags, label, caption, created_at").eq("brand_id", brand.id)
+      const { data: all } = await ctx.admin.from("studio_assets").select("id, kind, storage_path, thumb_path, favorite, tags, label, caption, created_at, meta").eq("brand_id", brand.id)
         .order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
       // cada imagem de referência é cobrada como entrada: o padrão são poucas (logo + N favoritas), configurável em studio_settings.refs_per_slide
       const perSlide = (await settings(ctx)).refs_per_slide ?? 3;
       const st = (gen.meta?.style as string | undefined) ?? null;
       const chosen = selectImageRefs({ pool: all ?? [], ids, style: st, perSlide, logo: logoPlan, idx: img.slide_index, competitor, mainLogoId: brand.logo_asset_id });
+      // com a ficha do carrossel, as referências de estilo são as que o diretor de arte escolheu PARA ESTE slide, em tamanho cheio
+      const wanted = art?.slides.find((s) => s.idx === img.slide_index)?.refs ?? [];
+      const handPicked = ids.some((id) => (all ?? []).some((a) => a.id === id && a.kind === "reference"));
+      const full = new Set<string>();
+      let list: typeof chosen = chosen;
+      if (wanted.length && !handPicked) {
+        const { data: extra } = await ctx.admin.from("studio_assets").select("id, kind, storage_path, thumb_path, favorite, tags, label, caption, created_at, meta").in("id", wanted).in("brand_id", [brand.id, base?.id ?? brand.id]);
+        if (extra?.length) { list = [...chosen.filter((p) => p.role !== "style"), ...extra.map((asset) => ({ asset: asset as (typeof chosen)[number]["asset"], role: "style" as const }))]; extra.forEach((a) => full.add(a.id)); }
+      }
       // cada referência é cobrada como entrada: o cliente envia no máximo 10 por imagem
-      const picked = ctx.brands ? chosen.slice(0, 10) : chosen;
+      const picked = ctx.brands ? list.slice(0, 10) : list;
+      hasStyleRefs = picked.some((p) => p.role === "style"); hasCast = picked.some((p) => p.role === "cast" && p.asset.kind === "character");
       if (gen.kind === "carousel" && img.slide_index > 1) {
         const { data: first } = await ctx.admin.from("studio_images").select("storage_path").eq("generation_id", gen.id).eq("slide_index", 1).eq("is_current", true).eq("status", "done").maybeSingle();
         if (first?.storage_path) { refs.push(await download(ctx, first.storage_path)); attach.push({ role: "prev" }); hasPrev = true; }
       }
       // personagens, objetos e a logo vão em boa resolução; referências de estilo e concorrentes, em miniatura
-      const loaded = await Promise.all(picked.map((p) => download(ctx, (p.role === "style" || p.role === "competitor") ? (p.asset.thumb_path ?? p.asset.storage_path) : p.asset.storage_path)));
+      // personagem de carrossel vai só com o rosto recortado: com a foto inteira o gerador repetia a mesma pose em todos os slides
+      const face = (a: { kind: string; meta?: unknown }) => (a.kind === "character" && art ? (a.meta as { face_path?: string } | null)?.face_path : undefined);
+      const loaded = await Promise.all(picked.map((p) => download(ctx, face(p.asset as { kind: string; meta?: unknown }) ?? ((p.role === "style" && !full.has(p.asset.id)) || p.role === "competitor" ? (p.asset.thumb_path ?? p.asset.storage_path) : p.asset.storage_path))));
       picked.forEach((p, i) => { refs.push(loaded[i]); attach.push({ role: p.role, label: p.asset.label, kind: p.asset.kind, description: p.asset.caption }); });
     }
 
@@ -581,6 +621,7 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
         style: ((gen.meta?.style as string | undefined) === "solido" || (gen.meta?.style as string | undefined) === "humanizado" ? gen.meta.style : null) as VisualStyle,
       });
     if (!isEdit && img.prompt && img.prompt.trim() && img.prompt !== img.slide_text && !img.prompt.includes("# TAREFA")) prompt += `\n\nInstrução adicional do usuário: ${img.prompt}`;
+    if (art) prompt += `\n\n${artBlock(art, img.slide_index, { hasCast, hasStyleRefs })}`;
 
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: gen.aspect, quality: String(body.quality ?? gen.quality), refs, edit });
     const fin = await finalize(raw.bytes, gen.aspect);

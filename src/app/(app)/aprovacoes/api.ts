@@ -18,3 +18,7 @@ export const replaceSlide = (id: string, slideId: string, source: Source) => cal
 export const reopenApproval = (id: string) => call({ op: "reenviar", id });
 export const closeApproval = (id: string) => call({ op: "encerrar", id });
 export const deleteApproval = (id: string) => call({ op: "excluir", id });
+export const setAuto = (on: boolean) => call({ op: "auto", on });
+export const runAgent = (id: string) => call<{ started: number }>({ op: "ia", id });
+export const reviseSlide = (id: string, revisionId: string, what: "refazer" | "descartar" | "aceitar", extra?: string) => call({ op: "ajuste", id, revisionId, what, extra });
+export const testAgent = () => call<{ error?: string }>({ op: "testar-ia" });

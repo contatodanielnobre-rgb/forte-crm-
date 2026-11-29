@@ -1,7 +1,7 @@
 /* O que a equipe faz nas aprovações. Quem chama (a rota /api/aprovacoes) já conferiu a permissão. */
 import "server-only";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db, t } from "@/db";
 import type { SessionUser } from "@/lib/auth";
@@ -11,6 +11,8 @@ import { removeNotices, slidesOf } from "@/lib/approvals/core";
 import { CAPTION_MAX, IMAGE_EXT, MAX_CAROUSELS, MAX_SLIDES, VIDEO_EXT, kindOfPath, slugify } from "@/lib/approvals/shared";
 import { allowVideos, copyFromStudio, removeFiles, signedUrls, signUpload } from "@/lib/approvals/storage";
 import { studioFiles } from "@/lib/approvals/studio";
+import { resendApproval } from "@/lib/approvals/resend";
+import { currentRevisions, setAutoMode, startRevisions } from "@/lib/approvals/agent";
 
 export type Result<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
 const fail = (e: unknown, fallback: string): { ok: false; error: string } => {
@@ -123,29 +125,24 @@ export async function replaceSlide(user: SessionUser, approvalId: string, slideI
     const [slide] = await db.select().from(t.approvalSlides).where(and(eq(t.approvalSlides.id, String(slideId)), eq(t.approvalSlides.approvalId, a.id)));
     if (!slide) throw new UserError("Não encontrei este slide.");
     const file = (await placeFiles(a.id, [{ id: slide.id, source: s.data }])).get(slide.id)!;
-    await db.update(t.approvalSlides).set({ ...file, sourceImageId: file.sourceImageId ?? slide.sourceImageId, decision: "PENDENTE", previousComment: slide.comment ?? slide.previousComment, comment: null, decidedAt: null }).where(eq(t.approvalSlides.id, slide.id));
+    await db.insert(t.approvalSlideVersions).values({ approvalId: a.id, slideId: slide.id, path: slide.path, kind: slide.kind, width: slide.width, height: slide.height, round: a.round, request: slide.comment ?? slide.previousComment, by: "EQUIPE" });
+    await db.update(t.approvalSlides).set({ ...file, sourceImageId: file.sourceImageId ?? slide.sourceImageId, decision: "PENDENTE", previousComment: slide.comment ?? slide.previousComment, comment: null, decidedAt: null, changedRound: a.status === "AGUARDANDO" && a.round > 1 ? a.round : slide.changedRound }).where(eq(t.approvalSlides.id, slide.id));
+    await db.update(t.approvalRevisions).set({ status: "DESCARTADA", lockedUntil: null }).where(and(eq(t.approvalRevisions.slideId, slide.id), ne(t.approvalRevisions.status, "ENVIADA")));
     // com o cliente revisando, a rodada muda para a página dele pedir a atualização
     if (a.status === "AGUARDANDO") await db.update(t.approvals).set({ round: a.round + 1 }).where(eq(t.approvals.id, a.id));
-    await removeFiles([slide.path]);
     await audit(user.id, "update", "approval", a.id, `Slide ${slide.carousel}.${slide.position} trocado em "${a.title}"`);
     refresh(a.id);
     return { ok: true };
   } catch (e) { return fail(e, "Não consegui trocar a imagem."); }
 }
 
-/** manda de volta para o cliente: o que foi aprovado continua aprovado; o resto volta para ele responder */
+/** manda de volta para o cliente (reaprovação): aplica as artes que a IA deixou prontas e reabre o link */
 export async function reopenApproval(user: SessionUser, id: string): Promise<Result> {
   try {
     const a = await load(id);
-    const slides = await slidesOf(a.id);
-    for (const s of slides.filter((x) => x.decision === "AJUSTE")) {
-      await db.update(t.approvalSlides).set({ decision: "PENDENTE", previousComment: s.comment, comment: null, decidedAt: null }).where(eq(t.approvalSlides.id, s.id));
-    }
-    // sem nada pendente (estava tudo aprovado ou o link só estava encerrado), reabre para rever tudo
-    const open = (await slidesOf(a.id)).some((s) => s.decision === "PENDENTE");
-    if (!open) await db.update(t.approvalSlides).set({ decision: "PENDENTE", decidedAt: null }).where(eq(t.approvalSlides.approvalId, a.id));
-    await db.update(t.approvals).set({ status: "AGUARDANDO", round: a.round + 1, respondedAt: null, viewedAt: null, expiresAt: new Date(Math.max(a.expiresAt.getTime(), Date.now() + 30 * DAY)) }).where(eq(t.approvals.id, a.id));
-    await audit(user.id, "update", "approval", a.id, `Aprovação "${a.title}" reenviada ao cliente`);
+    // um link vencido ou encerrado volta a valer
+    if (a.status === "ENCERRADO") await db.update(t.approvals).set({ status: "AJUSTES" }).where(eq(t.approvals.id, a.id));
+    if (!(await resendApproval(a.id, user.id))) throw new UserError("Este link já está aberto para o cliente.");
     refresh(a.id);
     return { ok: true };
   } catch (e) { return fail(e, "Não consegui reabrir o link."); }
@@ -165,11 +162,49 @@ export async function deleteApproval(user: SessionUser, id: string): Promise<Res
   try {
     const a = await load(id);
     const slides = await slidesOf(a.id);
+    const old = await db.select({ path: t.approvalSlideVersions.path }).from(t.approvalSlideVersions).where(eq(t.approvalSlideVersions.approvalId, a.id));
+    const made = await db.select({ id: t.approvalRevisions.id, attempts: t.approvalRevisions.attempts }).from(t.approvalRevisions).where(eq(t.approvalRevisions.approvalId, a.id));
+    // inclui as tentativas que a conferência recusou (a IA grava ia-<ajuste>-<tentativa>.png)
+    const tries = made.flatMap((r) => Array.from({ length: r.attempts + 1 }, (_, i) => `${a.id}/ia-${r.id}-${i + 1}.png`));
     await db.delete(t.approvals).where(eq(t.approvals.id, a.id));
     await removeNotices(a.id);
-    await removeFiles(slides.map((s) => s.path));
+    await removeFiles([...new Set([...slides.map((s) => s.path), ...old.map((v) => v.path), ...tries])]);
     await audit(user.id, "delete", "approval", a.id, `Aprovação "${a.title}" excluída`);
     revalidatePath("/aprovacoes");
     return { ok: true };
   } catch (e) { return fail(e, "Não consegui excluir."); }
+}
+
+/** liga ou desliga o reenvio automático */
+export async function toggleAuto(user: SessionUser, on: boolean): Promise<Result> {
+  await setAutoMode(on);
+  await audit(user.id, "update", "settings", "approvals_auto", `Reenvio automático das aprovações ${on ? "ligado" : "desligado"}`);
+  revalidatePath("/aprovacoes");
+  return { ok: true };
+}
+
+/** começa a IA numa aprovação com ajustes que ainda não passou por ela (ou depois de uma falha) */
+export async function runAgent(_user: SessionUser, id: string, base: string): Promise<Result<{ started: number }>> {
+  try {
+    const a = await load(id);
+    if (a.status !== "AJUSTES") throw new UserError("Só dá para ajustar depois que o cliente finalizar pedindo mudanças.");
+    return { ok: true, started: await startRevisions(a.id, base) };
+  } catch (e) { return fail(e, "Não consegui chamar a IA."); }
+}
+
+/** refazer, descartar ou aceitar um ajuste da IA */
+export async function reviseSlide(_user: SessionUser, id: string, revisionId: string, what: "refazer" | "descartar" | "aceitar", base: string, extra?: string): Promise<Result> {
+  try {
+    const a = await load(id);
+    const r = (await currentRevisions(a)).find((x) => x.id === revisionId);
+    if (!r || a.status !== "AJUSTES") throw new UserError("Este ajuste não está mais aberto. Atualize a tela.");
+    if (what === "refazer") await startRevisions(a.id, base, { slideId: r.slideId, extra: (extra ?? "").trim().slice(0, 1500) || r.extra });
+    else if (what === "descartar") await db.update(t.approvalRevisions).set({ status: "DESCARTADA", lockedUntil: null }).where(eq(t.approvalRevisions.id, r.id));
+    else {
+      if (!r.resultPath) throw new UserError("Não há arte para aceitar.");
+      await db.update(t.approvalRevisions).set({ status: "PRONTA", error: null }).where(eq(t.approvalRevisions.id, r.id));
+    }
+    refresh(a.id);
+    return { ok: true };
+  } catch (e) { return fail(e, "Não consegui fazer isso agora."); }
 }
