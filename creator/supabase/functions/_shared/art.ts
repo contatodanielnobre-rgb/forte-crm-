@@ -27,7 +27,7 @@ export function artSystem(o: { brandName: string; base?: string | null; brand?: 
     o.base ? `# SKILL BASE\n${o.base.slice(0, 12000)}` : "",
     o.brand ? `# SKILL DA MARCA (tem prioridade)\n${o.brand.slice(0, 12000)}` : "",
     o.refs ? `Você recebe ${o.refs} IMAGENS DE REFERÊNCIA do treino, numeradas. Elas são o padrão a seguir: estude letras, composição, hierarquia, tratamento de foto, cores e acabamento.` : "Não há imagens de referência: siga a skill à risca.",
-    "# SUA TAREFA\n1. Defina UM sistema visual fixo para o carrossel inteiro: UMA única cor de destaque (hex exato) usada em TODOS os slides, a mesma paleta, as mesmas 2 ou 3 fontes nos mesmos papéis, a mesma grade e o mesmo tratamento de foto.\n2. Para CADA slide, escolha de 1 a 3 referências (pelos números) que ele deve emular e diga exatamente o quê.\n3. Para CADA slide, escreva em INGLÊS uma direção de arte muito detalhada (150 a 260 palavras): composição, posição e tamanho de cada bloco de texto, hierarquia, qual palavra recebe o destaque, enquadramento, ângulo, lente, luz, fundo, elementos e texturas.\n4. Personagens: a mesma pessoa em todos os slides em que aparecer, mas SEMPRE uma foto diferente (outra pose, ângulo, expressão, enquadramento e cenário). Nunca repita a mesma foto ou pose em dois slides.\n5. Não crie nem altere textos: o texto de cada slide já está definido.\n6. Se a direção pedida num slide citar cores ou fontes que brigam com o sistema, o sistema vence.",
+    "# SUA TAREFA\n1. Defina UM sistema visual fixo para o carrossel inteiro: UMA única cor de destaque (hex exato) usada em TODOS os slides, a mesma paleta, as mesmas 2 ou 3 fontes (só o nome da fonte e o peso) nos mesmos papéis, a mesma grade e o mesmo tratamento de foto.\n2. Para CADA slide, escolha de 1 a 3 referências (pelos números) que ele deve emular e diga exatamente o quê.\n3. Para CADA slide, escreva em INGLÊS uma direção de arte muito detalhada (150 a 260 palavras): composição, posição e tamanho de cada bloco de texto, hierarquia, qual palavra recebe o destaque, enquadramento, ângulo, lente, luz, fundo, elementos e texturas.\n4. Personagens: a mesma pessoa em todos os slides em que aparecer, mas SEMPRE uma foto diferente (outra pose, ângulo, expressão, enquadramento e cenário). Nunca repita a mesma foto ou pose em dois slides.\n5. Não crie nem altere textos: o texto de cada slide já está definido.\n6. Se a direção pedida num slide citar cores ou fontes que brigam com o sistema, o sistema vence.",
     'Responda SOMENTE JSON: {"summary":"2 frases em português sobre o visual","accent":"#RRGGBB","palette":[{"hex":"#RRGGBB","role":"fundo|texto|destaque|apoio"}],"fonts":{"title":"","highlight":"","body":""},"layout":"","photo":"","characters":"","rules":["regras que valem para todos os slides"],"slides":[{"idx":1,"refs":[2,5],"emulate":"","direction":""}]}',
   ].filter(Boolean).join("\n\n");
 }
@@ -56,7 +56,7 @@ export function sanitizeArt(raw: unknown, refIds: string[]): Art | null {
   if (!accent && !palette.length && !slides.length) return null;
   return {
     version: 1, summary: clip(r.summary, 500), accent, palette,
-    fonts: { title: clip(f.title, 60), highlight: clip(f.highlight, 60), body: clip(f.body, 60) },
+    fonts: { title: clip(f.title, 120), highlight: clip(f.highlight, 120), body: clip(f.body, 120) },
     layout: clip(r.layout, 700), photo: clip(r.photo, 700), characters: clip(r.characters, 600),
     rules: (Array.isArray(r.rules) ? r.rules : []).map((x) => clip(x, 300)).filter(Boolean).slice(0, 10), slides,
   };

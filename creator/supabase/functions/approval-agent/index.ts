@@ -4,7 +4,7 @@
 // Só o CRM chama: a requisição precisa trazer o segredo guardado em settings.agent_secret.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { artSystemBlock, chatJson, sanitizeArt, type Art, type ChatUsage } from "../_shared/art.ts";
-import { carouselStudio, visionPart } from "../_shared/art-build.ts";
+import { visionPart } from "../_shared/art-build.ts";
 import { costFromUsage, openaiImage, parseAspect, type ImgRef } from "../_shared/openai-image.ts";
 import { watchProviders } from "../_shared/provider-watch.ts";
 
@@ -98,38 +98,44 @@ const EXTRACT = [
   'Responda SOMENTE JSON: {"summary":"2 frases em português","accent":"#RRGGBB","palette":[{"hex":"#RRGGBB","role":"fundo|texto|destaque|apoio"}],"fonts":{"title":"","highlight":"","body":""},"layout":"","photo":"","characters":"","rules":[],"slides":[]}',
 ].join("\n");
 
-/** o estúdio do carrossel: o do Criador (feito na geração) ou, para imagens enviadas, um lido dos próprios slides */
-async function studioOf(admin: Db, w: World, ai: { key: string; text: string }): Promise<{ art: Art | null; refs: number }> {
-  if (w.gen && w.brand) {
-    const art = await carouselStudio({
-      admin, gen: w.gen, brand: w.brand, base: w.base as { id: string; skill_doc: string | null } | null, timeoutMs: 60_000,
-      download: (path) => file(admin, "studio", path), key: async () => ({ key: ai.key, model: ai.text }),
-    });
-    return { art, refs: art?.slides.reduce((n, s) => n + s.refs.length, 0) ?? 0 };
+/** o estúdio do carrossel: a ficha feita quando ele foi gerado no Criador; sem ela (carrossel antigo ou imagens
+ *  enviadas), a ficha é lida dos próprios slides, que são a verdade, e guardada para os próximos ajustes */
+async function studioOf(admin: Db, w: World, ai: { key: string; text: string }): Promise<{ art: Art | null; saved: boolean }> {
+  if (w.gen) {
+    const { data } = await admin.from("studio_art").select("data").eq("generation_id", w.gen.id).maybeSingle();
+    if (data?.data) return { art: data.data as Art, saved: true };
   }
-  const cache = ((w.approval.studio ?? {}) as Record<string, Art>)[String(w.slide.carousel)];
-  if (cache) return { art: cache, refs: w.siblings.length };
+  const key = String(w.slide.carousel);
+  const cached = async () => (((await admin.from("approvals").select("studio").eq("id", w.approval.id).single()).data?.studio ?? {}) as Record<string, Art>);
+  const found = (await cached())[key];
+  if (found) return { art: found, saved: false };
   const images = await Promise.all(w.siblings.slice(0, 10).map((s) => file(admin, "aprovacoes", s.path)));
   const { data } = await chatJson({ key: ai.key, model: ai.text, system: EXTRACT, parts: images.map((r) => visionPart(r)), timeoutMs: 60_000 });
   const art = sanitizeArt(data, []);
-  if (art) {
-    const { data: fresh } = await admin.from("approvals").select("studio").eq("id", w.approval.id).single();
-    await admin.from("approvals").update({ studio: { ...((fresh?.studio ?? {}) as Row), [String(w.slide.carousel)]: art } }).eq("id", w.approval.id);
-  }
-  return { art, refs: images.length };
+  if (!art) return { art, saved: false };
+  // outro ajuste do mesmo carrossel pode ter gravado enquanto este lia: vale a primeira ficha, igual para todos
+  const all = await cached();
+  if (all[key]) return { art: all[key], saved: false };
+  await admin.from("approvals").update({ studio: { ...all, [key]: art } }).eq("id", w.approval.id);
+  return { art, saved: false };
 }
+
+/** a ficha como consulta: informa o padrão sem virar pedido de mudança */
+const sheet = (a: Art) => `FICHA DO CARROSSEL (só para consulta; não é pedido de mudança. Se divergir do que os slides mostram, valem os slides):\n${artSystemBlock(a).split("\n").slice(1).join("\n")}`;
 
 const PLANNER = [
   "Você é o diretor de arte da agência Forte Company ajustando UM slide de um carrossel que o cliente reprovou.",
   "O cliente é leigo e escreve pouco: entenda a intenção. Mude APENAS o necessário para atender; todo o resto fica idêntico ao slide atual e o conjunto continua da mesma família dos outros slides.",
+  "Nunca mude cor, fonte, tratamento da palavra destacada (não crie caixas nem fundos), posição de texto ou logo se o cliente não reclamou disso. Marque align_style somente quando o pedido for sobre cor, fonte, destaque ou algo fora do padrão dos outros slides.",
   "Se a reclamação só faz sentido comparando com os outros slides (mesma foto ou pessoa repetida, cores de destaque diferentes, fontes diferentes), resolva neste slide alinhando ao padrão do carrossel; para repetição, crie foto, pose, ângulo e enquadramento claramente diferentes.",
   "Marque needs_human somente se for impossível fazer sem informação que não existe (ex.: preço ou dado novo não informado, foto real que o cliente não enviou, logo que não está nas imagens) ou se o pedido for incompreensível.",
-  'Responda SOMENTE JSON: {"summary":"o que vai mudar, em 1 ou 2 frases simples em português","changes":["em português"],"preserve":["em português"],"text_now":"texto exato que está na arte","text_new":"texto exato que deve ficar na arte (igual ao atual se o texto não muda)","edit_prompt":"instruções em inglês, detalhadas (120 a 250 palavras), do que mudar e como","use_slides":[2],"new_person":false,"needs_human":false,"question":"se needs_human, o que falta, em português"}',
+  'Responda SOMENTE JSON: {"summary":"o que vai mudar, em 1 ou 2 frases simples em português","changes":["em português"],"preserve":["em português"],"text_now":"texto exato que está na arte","text_new":"texto exato que deve ficar na arte (igual ao atual se o texto não muda)","edit_prompt":"instruções em inglês, detalhadas (120 a 250 palavras), do que mudar e como","use_slides":[2],"new_person":false,"align_style":false,"needs_human":false,"question":"se needs_human, o que falta, em português"}',
 ].join("\n");
 
 const REVIEWER = [
   "Você é o revisor de qualidade da agência. Compare o slide ANTES com o DEPOIS e diga se o pedido do cliente foi atendido sem estragar o resto.",
   "Seja rigoroso: pedido não atendido, texto com letra errada, faltando ou sobrando, logo deformada, mão ou rosto defeituoso, cor de destaque fora do padrão ou mudanças não pedidas reprovam.",
+  "Olhe com atenção a palavra destacada nas duas artes: cor, fonte e se apareceu caixa, faixa ou fundo que não existia. Qualquer mudança dessas sem o cliente pedir reprova (meets=false).",
   'Responda SOMENTE JSON: {"meets":true,"score":0,"text_read":"texto lido na arte nova","text_ok":true,"family_ok":true,"problems":["em português"],"verdict":"1 frase simples em português","fix":"se reprovar: instrução em inglês para corrigir na próxima tentativa"}',
 ].join("\n");
 
@@ -142,10 +148,10 @@ async function analyze(admin: Db, rev: Row) {
   const w = await world(admin, rev);
   const ai = await openai(admin);
   await step(admin, rev, "pedido", "done", rev.request);
-  await step(admin, rev, "estudio", "doing", w.gen ? "Buscando o roteiro, os prompts, as fontes e as cores deste carrossel no Criador." : "Lendo os slides para entender fontes, cores e composição.");
-  const { art, refs } = await studioOf(admin, w, ai);
-  const memory = art ? [art.accent && `cor ${art.accent}`, [art.fonts.title, art.fonts.highlight, art.fonts.body].filter(Boolean).join(" + "), refs ? `${refs} referência(s)` : ""].filter(Boolean).join(" · ") : "";
-  await step(admin, rev, "estudio", "done", `${w.gen ? "Estúdio do carrossel aberto" : "Estúdio montado a partir dos slides"}${memory ? `: ${memory}` : ""}.`);
+  await step(admin, rev, "estudio", "doing", w.gen ? "Buscando o roteiro, os prompts, as fontes e as cores deste carrossel." : "Lendo os slides para entender fontes, cores e composição.");
+  const { art, saved } = await studioOf(admin, w, ai);
+  const memory = art ? [art.accent && `destaque ${art.accent}`, [art.fonts.title, art.fonts.highlight, art.fonts.body].filter(Boolean).join(" + ")].filter(Boolean).join(" · ") : "";
+  await step(admin, rev, "estudio", "done", `${saved ? "Estúdio do carrossel aberto" : w.gen ? "Roteiro do Criador aberto e visual lido dos slides" : "Estúdio montado a partir dos slides"}${memory ? `: ${memory}` : ""}.`);
 
   await step(admin, rev, "plano", "doing", "Entendendo o pedido e decidindo o que mudar.");
   const current = await file(admin, "aprovacoes", rev.before_path);
@@ -156,14 +162,14 @@ async function analyze(admin: Db, rev: Row) {
     `PEDIDO DO CLIENTE: """${rev.request}"""`, rev.extra ? `ORIENTAÇÃO DA EQUIPE (tem prioridade): """${rev.extra}"""` : "",
     w.gen ? `Roteiro original:\n${s(w.gen.input_text, 3000)}` : "",
     w.image ? `Texto planejado deste slide: """${s(w.image.slide_text, 900)}"""\nDireção visual original: ${s(w.image.slide_notes, 900)}` : "",
-    art ? artSystemBlock(art) : "",
+    art ? sheet(art) : "",
   ].filter(Boolean).join("\n\n");
   const { data, usage } = await chatJson({
     key: ai.key, model: ai.text, system: PLANNER, timeoutMs: 90_000,
     parts: [{ type: "text", text: facts }, { type: "text", text: `SLIDE ATUAL (nº ${w.slide.position}):` }, visionPart(current, "high"), ...others.flatMap((x, i) => [{ type: "text", text: `Outro slide, nº ${x.position}:` }, visionPart(otherFiles[i])])],
   });
   const p = (data ?? {}) as Row;
-  const plan = { summary: s(p.summary, 600), changes: list(p.changes), preserve: list(p.preserve), text_now: s(p.text_now, 1500), text_new: s(p.text_new, 1500), edit_prompt: s(p.edit_prompt, 3000), use_slides: (Array.isArray(p.use_slides) ? p.use_slides : []).map(Number).filter((n: number) => Number.isInteger(n)).slice(0, 2), new_person: p.new_person === true, needs_human: p.needs_human === true, question: s(p.question, 600) };
+  const plan = { summary: s(p.summary, 600), changes: list(p.changes), preserve: list(p.preserve), text_now: s(p.text_now, 1500), text_new: s(p.text_new, 1500), edit_prompt: s(p.edit_prompt, 3000), use_slides: (Array.isArray(p.use_slides) ? p.use_slides : []).map(Number).filter((n: number) => Number.isInteger(n)).slice(0, 2), new_person: p.new_person === true, align_style: p.align_style === true, needs_human: p.needs_human === true, question: s(p.question, 600) };
   const cost = Number(rev.cost_usd) + textCost(usage);
   if (plan.needs_human || !plan.edit_prompt) {
     await step(admin, rev, "plano", "error", plan.question || "Não consegui entender o que mudar. Alguém da equipe precisa olhar.");
@@ -215,13 +221,13 @@ async function generate(admin: Db, rev: Row) {
   const qa = (rev.qa ?? null) as Row | null;
   const prompt = [
     `You are retouching slide ${w.slide.position} of ${w.siblings.length} of an Instagram carousel for the brand "${w.brand?.name ?? w.approval.client_name}". IMAGE 1 is the current slide. Deliver the corrected version of IMAGE 1 only.`,
-    "Apply ONLY the requested changes. Everything not listed stays identical: layout, grid, margins, text positions, typography, colours, logo, signature, background style and image treatment.",
+    "Apply ONLY the requested changes. Everything not listed stays identical: layout, grid, margins, text positions, typography, colours, highlighted-word treatment (never add boxes or backgrounds), logo, signature, background style and image treatment.",
     `Client request (Brazilian Portuguese, verbatim): """${rev.request}"""`,
     rev.extra ? `Team note (takes priority): """${rev.extra}"""` : "",
     `What to change: ${plan.edit_prompt}`,
     (plan.preserve as string[]).length ? `Keep unchanged: ${(plan.preserve as string[]).join("; ")}` : "",
     plan.text_new ? `Text that must appear on the art, written exactly like this in Brazilian Portuguese, with no missing or extra words:\n"""\n${plan.text_new}\n"""` : "",
-    art ? artSystemBlock(art) : "",
+    art && plan.align_style ? artSystemBlock(art) : "",
     anchors.length ? `IMAGE${anchors.length > 1 ? "S" : ""} 2${anchors.length > 1 ? "-3" : ""}: other slides of the same carousel. Match their family exactly (same accent colour, fonts, realism). Never copy their photo, pose or composition.` : "",
     faceAt ? `IMAGE ${faceAt}: face of the recurring person. Same identity, with a natural new pose when a new photo is needed; do not copy the pose or framing of that picture.` : "",
     plan.new_person ? "The client wants a different person: do not reuse the current person's face; keep wardrobe and setting coherent with the carousel." : "",
