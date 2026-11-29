@@ -47,6 +47,10 @@ export function slugify(client: string, title: string, date = new Date()) {
 
 export const approvalPath = (a: { slug: string; token: string }) => `/aprovar/${a.slug}/${a.token}`;
 
+/** o endereço que o cliente consegue abrir: o público do projeto (os outros endereços da Vercel pedem login).
+    No computador, fica vazio e vale o endereço da própria tela. Usar só no servidor. */
+export const publicBase = () => (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "");
+
 /** abre a conversa no WhatsApp com o texto pronto (sem número, a pessoa escolhe o contato) */
 export function whatsappLink(phone: string | null | undefined, text: string) {
   let d = (phone ?? "").replace(/\D/g, "");

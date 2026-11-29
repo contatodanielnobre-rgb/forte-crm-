@@ -5,7 +5,7 @@ import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { PageHeader, Badge, Empty, Kpi } from "@/components/ui";
 import { fmtRelative } from "@/lib/format";
-import { STATUS_LABEL, STATUS_TONE, type ApprovalStatus } from "@/lib/approvals/shared";
+import { publicBase, STATUS_LABEL, STATUS_TONE, type ApprovalStatus } from "@/lib/approvals/shared";
 import { signedUrls } from "@/lib/approvals/storage";
 import { cn } from "@/lib/utils";
 import { AutoRefresh } from "./auto-refresh";
@@ -70,7 +70,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
                   </div>
                   <div className="mt-auto flex gap-2">
                     <Link href={`/aprovacoes/${a.id}`} className="btn-secondary btn-sm flex-1">Abrir</Link>
-                    {state !== "ENCERRADO" && <CopyLink path={`/aprovar/${a.slug}/${a.token}`} />}
+                    {state !== "ENCERRADO" && <CopyLink path={`/aprovar/${a.slug}/${a.token}`} base={publicBase()} />}
                   </div>
                 </div>
               </li>

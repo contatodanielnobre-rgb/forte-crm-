@@ -10,12 +10,12 @@ export async function copyText(text: string) {
   document.body.appendChild(a); a.select(); const ok = document.execCommand("copy"); a.remove(); return ok;
 }
 
-export function CopyLink({ path, className, label = "Copiar link" }: { path: string; className?: string; label?: string }) {
+export function CopyLink({ path, base, className, label = "Copiar link" }: { path: string; base?: string; className?: string; label?: string }) {
   const { push } = useToast();
   const [done, setDone] = React.useState(false);
   return (
     <button type="button" className={cn("btn-primary btn-sm", className)} data-testid="copy-link"
-      onClick={async () => { const ok = await copyText(window.location.origin + path); push(ok ? "Link copiado." : "Não consegui copiar o link.", ok ? "success" : "error"); if (ok) { setDone(true); window.setTimeout(() => setDone(false), 2000); } }}>
+      onClick={async () => { const ok = await copyText((base || window.location.origin) + path); push(ok ? "Link copiado." : "Não consegui copiar o link.", ok ? "success" : "error"); if (ok) { setDone(true); window.setTimeout(() => setDone(false), 2000); } }}>
       {done ? <Check size={14} /> : <Link2 size={14} />}{done ? "Copiado" : label}
     </button>
   );

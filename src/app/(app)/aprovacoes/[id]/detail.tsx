@@ -15,14 +15,14 @@ import { accepted, uploadAll } from "../upload";
 interface A { id: string; title: string; clientName: string; clientPhone: string | null; message: string | null; status: ApprovalStatus; round: number; path: string; createdBy: string | null; createdAt: string; viewedAt: string | null; respondedAt: string | null; expiresAt: string; expired: boolean }
 interface S { id: string; carousel: number; carouselTitle: string | null; caption: string | null; position: number; width: number | null; height: number | null; decision: Decision; comment: string | null; previousComment: string | null; url: string; download: string; newer: string | null }
 
-export function Detail({ approval: a, slides, fresh }: { approval: A; slides: S[]; fresh: boolean }) {
+export function Detail({ approval: a, slides, fresh, base }: { approval: A; slides: S[]; fresh: boolean; base: string }) {
   const router = useRouter();
   const { push } = useToast();
   const [origin, setOrigin] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [ask, setAsk] = React.useState<null | "close" | "delete" | "reopen">(null);
   const [view, setView] = React.useState<S | null>(null);
-  React.useEffect(() => setOrigin(window.location.origin), []);
+  React.useEffect(() => setOrigin(base || window.location.origin), [base]);
 
   const link = origin + a.path;
   const many = new Set(slides.map((s) => s.carousel)).size > 1;
