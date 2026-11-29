@@ -1,12 +1,13 @@
-import { useCallback, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Check, CheckSquare, Star, Trash2, UploadCloud, X } from 'lucide-react'
+import { Check, CheckSquare, Star, Trash2, UploadCloud } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn, errMsg, fmtBytes } from '@/lib/utils'
 import { ConfirmDialog, Modal, Skeleton } from '@/components/ui'
-import { deleteAssets, tagAssets, uploadAssets, useAssets, useStudioSettings, useUsage, type UploadState } from './data'
+import { deleteAssets, tagAssets, useAssets, useBrand, useStudioSettings, useUsage } from './data'
+import { BatchDialog, BatchProgress, BatchRest, batchPending, useBatchUpload } from './batch'
 import { StudioImg } from './ui'
 import type { StudioAsset } from './types'
 
@@ -17,7 +18,9 @@ export default function References({ brandId, compact }: { brandId: string; comp
   const { data: refs, isLoading } = useAssets(brandId, 'reference')
   const { data: settings } = useStudioSettings()
   const { data: usage } = useUsage()
-  const [uploads, setUploads] = useState<UploadState[]>([])
+  const batch = useBatchUpload(`reference:${brandId}`)
+  const { data: brand } = useBrand(brandId)
+  const [more, setMore] = useState(120)
   const [drag, setDrag] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [view, setView] = useState<StudioAsset | null>(null)
@@ -27,18 +30,19 @@ export default function References({ brandId, compact }: { brandId: string; comp
 
   const used = usage?.get(brandId) ?? { refs: 0, bytes: 0 }
   const maxRefs = settings?.max_refs ?? 100, maxBytes = settings?.max_bytes ?? 1073741824
-  const busy = uploads.some((u) => u.status === 'queued' || u.status === 'uploading')
+  const busy = batch.running
+  const inBatch = batchPending(refs ?? [], brand?.trained_at)
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ['studio', 'assets'] }); qc.invalidateQueries({ queryKey: ['studio', 'usage'] }); qc.invalidateQueries({ queryKey: ['studio', 'brands'] }); qc.invalidateQueries({ queryKey: ['studio', 'brand', brandId] }) }
 
-  const start = useCallback(async (files: File[]) => {
+  const start = async (files: File[]) => {
     const imgs = files.filter((f) => f.type.startsWith('image/'))
     if (!imgs.length) return toast.error('Selecione arquivos de imagem.')
-    const created = await uploadAssets(brandId, imgs, 'reference', profile!.id, { bytesLeft: maxBytes - used.bytes, refsLeft: maxRefs - used.refs }, setUploads)
+    if (!refs || !brand) return toast.info('Um instante: carregando a pasta.')
+    const created = await batch.send({ brandId, kind: 'reference', userId: profile!.id, files: imgs, max: maxRefs, pending: inBatch, bytesLeft: maxBytes - used.bytes, known: refs })
     refresh()
     if (created.length) toast.success(`${created.length} imagem(ns) enviada(s)`)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brandId, profile, maxBytes, maxRefs, used.bytes, used.refs])
+  }
 
   const onDrop = (e: DragEvent) => { e.preventDefault(); setDrag(false); start(Array.from(e.dataTransfer.files)) }
   const toggleFav = async (a: StudioAsset) => { await supabase.from('studio_assets').update({ favorite: !a.favorite }).eq('id', a.id); refresh() }
@@ -68,13 +72,13 @@ export default function References({ brandId, compact }: { brandId: string; comp
     toast.success('Marcadas como favoritas'); setSel(new Set()); refresh()
   }
   const pct = Math.min(100, (used.bytes / maxBytes) * 100)
-  const pctRefs = Math.min(100, (used.refs / maxRefs) * 100)
+  const pctRefs = Math.min(100, (inBatch / maxRefs) * 100)
 
   return (
     <div onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true) } }} onDragLeave={(e) => { if (e.currentTarget === e.target) setDrag(false) }} onDrop={onDrop}>
       {/* medidor */}
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <Meter label="Imagens de referência" value={`${used.refs} / ${maxRefs}`} pct={pctRefs} hint={used.refs < 10 ? 'Ideal: 50 a 100 imagens para um treino forte' : used.refs < 50 ? 'Bom começo — mais referências deixam o estilo mais fiel' : 'Ótima biblioteca'} />
+        <Meter label="Imagens neste lote" value={`${Math.min(inBatch, maxRefs)} / ${maxRefs}`} pct={pctRefs} hint={inBatch >= maxRefs ? 'Lote cheio: treine a marca para liberar o próximo' : used.refs < 10 ? 'Ideal: 50 a 100 imagens para um treino forte' : `${used.refs} na pasta. Depois de treinar, o lote zera`} />
         <Meter label="Armazenamento da pasta" value={`${fmtBytes(used.bytes)} / ${fmtBytes(maxBytes)}`} pct={pct} />
       </div>
 
@@ -82,11 +86,13 @@ export default function References({ brandId, compact }: { brandId: string; comp
         className={cn('group flex w-full flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 text-center transition', compact ? 'py-8' : 'py-12', drag ? 'border-brand bg-brand-soft/60' : 'border-zinc-300 bg-white/60 hover:border-ink hover:bg-white')}>
         <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-ink text-white shadow-card transition group-hover:scale-105"><UploadCloud className="h-6 w-6" /></span>
         <p className="font-display text-base font-semibold tracking-tight">Arraste as imagens aqui ou clique para escolher</p>
-        <p className="mt-1 max-w-md text-sm text-zinc-500">Anúncios, carrosséis e criativos que representam o estilo desta marca. JPG, PNG, WEBP · até 25 MB cada · envie até {maxRefs} de uma vez.</p>
+        <p className="mt-1 max-w-md text-sm text-zinc-500">Anúncios, carrosséis e criativos que representam o estilo desta marca. JPG, PNG, WEBP · até 25 MB cada · até {maxRefs} por vez; depois de treinar, suba mais.</p>
       </button>
       <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) start(Array.from(e.target.files)); e.target.value = '' }} />
 
-      {uploads.length > 0 && <UploadList items={uploads} onClear={() => setUploads([])} />}
+      <BatchProgress batch={batch} />
+      <BatchRest batch={batch} room={maxRefs - inBatch} noun="imagens" onSend={(f) => void start(f)} />
+      <BatchDialog notice={batch.notice} onClose={batch.closeNotice} noun="imagens" trainHint="Treine a marca com este lote (botão Treinar) e depois suba as próximas." />
 
       {sel.size > 0 && (
         <div className="sticky top-2 z-20 mt-4 flex animate-scale-in items-center gap-3 rounded-2xl bg-ink px-4 py-2.5 text-sm text-white shadow-pop">
@@ -111,7 +117,7 @@ export default function References({ brandId, compact }: { brandId: string; comp
         {isLoading ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="aspect-square" />)}</div>
           : !refs?.length ? <p className="py-6 text-center text-sm text-zinc-500">Nenhuma referência ainda. Quanto mais exemplos reais da marca, mais fiel fica a IA.</p> : (
             <div className="stagger grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              {refs.map((a, i) => (
+              {refs.slice(0, more).map((a, i) => (
                 <div key={a.id} className={cn('group relative overflow-hidden rounded-2xl bg-white shadow-card ring-2 transition', sel.has(a.id) ? 'ring-brand' : 'ring-transparent hover:ring-zinc-300')}>
                   <button type="button" className="block w-full" onClick={() => setView(a)}><StudioImg path={a.thumb_path ?? a.storage_path} className="aspect-square" /></button>
                   <button type="button" aria-label="Selecionar" onClick={(e) => pick(i, a.id, e)}
@@ -123,6 +129,7 @@ export default function References({ brandId, compact }: { brandId: string; comp
               ))}
             </div>
           )}
+        {!!refs && refs.length > more && <button type="button" className="btn-outline mx-auto mt-4 flex" onClick={() => setMore((n) => n + 120)}>Mostrar mais ({refs.length - more})</button>}
       </div>
 
       {view && (
@@ -150,23 +157,3 @@ function Meter({ label, value, pct, hint }: { label: string; value: string; pct:
     </div>
   )
 }
-
-function UploadList({ items, onClear }: { items: UploadState[]; onClear: () => void }) {
-  const done = items.filter((i) => i.status === 'done').length
-  const errs = items.filter((i) => i.status === 'error')
-  const active = items.some((i) => i.status === 'queued' || i.status === 'uploading')
-  const overall = Math.round(items.reduce((s, i) => s + i.progress, 0) / items.length)
-  return (
-    <div className="card mt-4 animate-fade-up p-4">
-      <div className="mb-2 flex items-center justify-between">
-        <p className="text-sm font-semibold">{active ? `Enviando ${done}/${items.length}…` : `Envio finalizado · ${done} ok${errs.length ? ` · ${errs.length} com erro` : ''}`}</p>
-        {!active && <button className="btn-ghost btn-sm" onClick={onClear}><X className="h-3.5 w-3.5" />Fechar</button>}
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100"><div className="h-full rounded-full bg-gradient-to-r from-brand to-brand-light transition-all duration-300" style={{ width: `${overall}%` }} /></div>
-      {errs.length > 0 && (
-        <ul className="mt-3 max-h-28 space-y-1 overflow-y-auto text-xs text-brand">{errs.map((e) => <li key={e.id} className="truncate"><b>{e.name}</b>: {e.error}</li>)}</ul>
-      )}
-    </div>
-  )
-}
-

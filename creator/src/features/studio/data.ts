@@ -4,7 +4,7 @@ import { must, supabase, translateError } from '@/lib/supabase'
 import { buildPath, downloadFile, removeObjects, signedUrl, uploadWithProgress } from '@/lib/storage'
 import { slugFileName } from '@/lib/utils'
 import { BUCKET_STUDIO } from './catalog'
-import { readMeta, resizeImage } from './image-utils'
+import { readMeta, resizeImage, compactImage } from './image-utils'
 import { compileSkill, splitHeuristic } from './skill'
 import { makeZip } from './zip'
 import type { PromptSnapshot, AssetKind, Brand, BrandBrief, BrandColor, BrandDoc, BrandSpec, CompetitorPlan, FontPrefs, Generation, LogoPlan, Marker, ProviderStatus, SlideDraft, StudioAsset, StudioImage, StudioKind, StudioModel, StudioSettings } from './types'
@@ -32,9 +32,14 @@ export const useAssets = (brandId?: string | null, kind?: AssetKind) => useQuery
   queryKey: ['studio', 'assets', brandId, kind ?? 'all'],
   enabled: !!brandId,
   queryFn: async () => {
-    let q = supabase.from('studio_assets').select('*').eq('brand_id', brandId!).order('created_at', { ascending: false })
-    if (kind) q = q.eq('kind', kind)
-    return must(await q) as StudioAsset[]
+    const all: StudioAsset[] = []
+    for (let from = 0; ; from += 1000) {
+      let q = supabase.from('studio_assets').select('*').eq('brand_id', brandId!).order('created_at', { ascending: false }).order('id').range(from, from + 999)
+      if (kind) q = q.eq('kind', kind)
+      const page = must(await q) as StudioAsset[]
+      all.push(...page)
+      if (page.length < 1000) return all
+    }
   },
 })
 
@@ -248,12 +253,15 @@ export interface StudioDraft { brandId: string; kind: StudioKind; slides: { role
 // Biblioteca: upload de referências/logos (miniatura + limites)
 // ---------------------------------------------------------------------------------
 const OK_MIME = /^image\/(jpeg|png|webp|gif|avif|svg\+xml)$/
-export interface UploadState { id: string; name: string; progress: number; status: 'queued' | 'uploading' | 'done' | 'error'; error?: string }
+export interface UploadState { id: string; name: string; progress: number; status: 'queued' | 'uploading' | 'done' | 'error' | 'skipped' | 'duplicate'; error?: string }
+/** Como o envio terminou: quantos entraram, quantos ficaram de fora e por que parou (limite do lote, espaço ou o botão Parar) */
+export interface UploadEnd { sent: number; failed: number; left: number; same: number; stopped: 'limit' | 'storage' | 'user' | null }
+const baseName = (n: string) => n.replace(/\.[^.]+$/, '').toLowerCase()
 
 export async function uploadAssets(
   brandId: string, filesIn: File[], kind: AssetKind, userId: string,
   limits: { bytesLeft: number; refsLeft: number }, onUpdate: (u: UploadState[]) => void, concurrency = 3,
-  extra: { labels?: string[]; saved?: boolean; maxSide?: number } = {},
+  extra: { labels?: string[]; saved?: boolean; maxSide?: number; compact?: boolean; signal?: AbortSignal; onEnd?: (e: UploadEnd) => void; known?: { name: string; size_bytes: number }[]; tags?: string[] } = {},
 ) {
   const files = filesIn
   const items: UploadState[] = files.map((f) => ({ id: crypto.randomUUID(), name: f.name, progress: 0, status: 'queued' }))
@@ -262,21 +270,36 @@ export async function uploadAssets(
   let bytesLeft = limits.bytesLeft, refsLeft = limits.refsLeft
   const created: StudioAsset[] = []
   const queue = files.map((file, i) => ({ file, item: items[i] }))
+  // chegou no limite (ou a pessoa mandou parar): ninguém começa mais nenhum arquivo
+  let stopped: UploadEnd['stopped'] = null
+  // o que já está na pasta (mesmo nome e mesmo tamanho) não sobe de novo: dá para escolher a pasta inteira outra vez
+  const known = new Set((extra.known ?? []).map((a) => `${a.name}|${a.size_bytes}`))
+  const knownNames = new Set((extra.known ?? []).map((a) => baseName(a.name)))
+  const has = (name: string, size: number) => known.has(`${name}|${size}`)
 
   async function worker() {
     for (;;) {
-      const next = queue.shift()
-      if (!next) return
-      const { file: original, item } = next
-      let file = original
+      if (extra.signal?.aborted && queue.length) stopped ??= 'user'
+      // sem vaga no lote ninguém pega arquivo novo; quem falha devolve a vaga e segue com o próximo
+      if (stopped || !queue.length || refsLeft <= 0) return
+      const { file: original, item } = queue.shift()!
+      const back = () => { queue.unshift({ file: original, item }) }
+      let file = original, slot = 0
       try {
         // personagens/objetos: cópia de trabalho em boa resolução (o gerador não precisa de 25 MB)
-        if (extra.maxSide && /^image\/(jpeg|png|webp)$/.test(original.type)) file = await resizeImage(original, extra.maxSide).catch(() => original)
+        if (extra.maxSide && /^image\/(jpeg|png|webp)$/.test(original.type)) file = await (extra.compact ? compactImage : resizeImage)(original, extra.maxSide).catch(() => original)
+        if (knownNames.has(baseName(original.name))) {
+          let same = has(original.name, original.size) || has(original.name, file.size) || has(file.name, file.size)
+          // envios antigos guardaram a cópia redimensionada: compara com ela também
+          if (!same && extra.compact && extra.maxSide && /^image\/(jpeg|png|webp)$/.test(original.type)) { const r = await resizeImage(original, extra.maxSide).catch(() => null); same = !!r && has(r.name, r.size) }
+          if (same) { patch(item.id, { status: 'duplicate', progress: 100 }); continue }
+        }
         if (!OK_MIME.test(file.type)) throw new Error('Formato não permitido (use JPG, PNG, WEBP, GIF ou AVIF)')
         if (file.size > 25 * 1024 * 1024) throw new Error('Acima de 25 MB por imagem')
-        if (file.size > bytesLeft) throw new Error('Limite de armazenamento da pasta atingido')
-        if (kind === 'reference' && refsLeft <= 0) throw new Error('Limite de imagens de referência atingido')
-        bytesLeft -= file.size; if (kind === 'reference') refsLeft--
+        if (extra.signal?.aborted) stopped ??= 'user'
+        else if (file.size > bytesLeft) stopped ??= 'storage'
+        if (stopped || refsLeft <= 0) { back(); return }
+        slot = file.size; bytesLeft -= slot; refsLeft--
         patch(item.id, { status: 'uploading' })
         const meta = await readMeta(file)
         const path = `${brandId}/${item.id}/${slugFileName(file.name)}`
@@ -287,19 +310,26 @@ export async function uploadAssets(
           await uploadWithProgress(thumbPath, meta.thumb, undefined, BUCKET_STUDIO).catch(() => { thumbPath = null })
         }
         const { data, error } = await supabase.from('studio_assets').insert({
-          id: item.id, brand_id: brandId, kind, name: file.name, storage_path: path, thumb_path: thumbPath,
+          id: item.id, brand_id: brandId, kind, name: extra.compact ? original.name : file.name, storage_path: path, thumb_path: thumbPath,
           mime_type: file.type, size_bytes: file.size, width: meta.width, height: meta.height, created_by: userId,
-          ...(extra.labels ? { label: extra.labels[files.indexOf(original)] ?? null } : {}), ...(extra.saved !== undefined ? { saved: extra.saved } : {}),
+          ...(extra.labels ? { label: extra.labels[files.indexOf(original)] ?? null } : {}), ...(extra.saved !== undefined ? { saved: extra.saved } : {}), ...(extra.tags?.length ? { tags: extra.tags } : {}),
         }).select('*').single()
         if (error) { await removeObjects([path, ...(thumbPath ? [thumbPath] : [])], BUCKET_STUDIO).catch(() => null); throw new Error(translateError(error.message)) }
         created.push(data as StudioAsset)
         patch(item.id, { status: 'done', progress: 100 })
       } catch (e) {
-        patch(item.id, { status: 'error', error: e instanceof Error ? e.message : String(e) })
+        if (slot) { refsLeft++; bytesLeft += slot }
+        const msg = e instanceof Error ? e.message : String(e)
+        // o banco recusou pelo limite: para tudo, em vez de tentar (e recusar) arquivo por arquivo
+        if (/Limite de .*atingido/i.test(msg)) { stopped ??= /armazenamento/i.test(msg) ? 'storage' : 'limit'; patch(item.id, { status: 'skipped', progress: 0 }) }
+        else patch(item.id, { status: 'error', error: msg })
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker))
+  if (items.some((i) => i.status === 'queued')) { items.forEach((i, k) => { if (i.status === 'queued') items[k] = { ...i, status: 'skipped' } }); onUpdate([...items]) }
+  const left = items.filter((i) => i.status === 'skipped').length
+  extra.onEnd?.({ sent: created.length, failed: items.filter((i) => i.status === 'error').length, left, same: items.filter((i) => i.status === 'duplicate').length, stopped: left ? stopped ?? 'limit' : null })
   return created
 }
 

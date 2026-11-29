@@ -27,6 +27,20 @@ export async function resizeImage(file: File, max = 1600): Promise<File> {
   return new File([blob], file.name.replace(/.[^.]+$/, '') + (png ? '.png' : '.jpg'), { type: blob.type })
 }
 
+/** Cópia leve para o treino (a IA só precisa ver a arte): JPG com o lado maior = max. Fica a original se ela já for menor. */
+export async function compactImage(file: File, max = 1600): Promise<File> {
+  const img = await loadImage(file)
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height
+  const k = Math.min(1, max / Math.max(w, h))
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k))
+  const g = c.getContext('2d')!
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
+  g.drawImage(img, 0, 0, c.width, c.height)
+  const blob = await canvasToBlob(c, 'image/jpeg', 0.86)
+  if (k === 1 && blob.size >= file.size) return file
+  return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: blob.type })
+}
+
 /** Dimensões + miniatura (lado maior = max) para a biblioteca ficar rápida mesmo com 100 imagens */
 export async function readMeta(file: File, max = 560): Promise<{ width: number; height: number; thumb: Blob | null }> {
   const img = await loadImage(file)

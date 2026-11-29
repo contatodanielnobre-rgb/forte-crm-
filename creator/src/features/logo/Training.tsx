@@ -1,12 +1,13 @@
-import { useCallback, useRef, useState, type DragEvent } from 'react'
+import { useRef, useState, type DragEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { BookOpen, BrainCircuit, Check, ChevronDown, CheckSquare, Copy, Save, Shapes, Star, Trash2, UploadCloud, X } from 'lucide-react'
+import { BookOpen, BrainCircuit, Check, ChevronDown, CheckSquare, Copy, Save, Shapes, Star, Trash2, UploadCloud } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn, errMsg, fmtBytes } from '@/lib/utils'
 import { ConfirmDialog, Modal, Skeleton, Spinner } from '@/components/ui'
-import { deleteAssets, saveSettings, uploadAssets, useAssets, useStudioSettings, type UploadState } from '@/features/studio/data'
+import { deleteAssets, saveSettings, useAssets, useStudioSettings, useUsage } from '@/features/studio/data'
+import { BatchDialog, BatchProgress, BatchRest, batchPending, useBatchUpload } from '@/features/studio/batch'
 import { StudioImg } from '@/features/studio/ui'
 import type { Brand, StudioAsset } from '@/features/studio/types'
 import { BRANDING_SKILL, LOGO_SKILL } from '../../../supabase/functions/_shared/logo-skill'
@@ -15,27 +16,31 @@ import { saveLogoNotes, trainLogos } from './data'
 const MAX_LOGOS = 100
 
 /** Logos de referência de uma pasta (agência ou empresa): envio em lote, favoritas pesam mais */
-function LogoRefs({ brand }: { brand: Brand }) {
+function LogoRefs({ brand, onTrain }: { brand: Brand; onTrain: () => void }) {
   const { profile } = useAuth()
   const qc = useQueryClient()
   const { data: refs, isLoading } = useAssets(brand.id, 'logo_ref')
-  const [uploads, setUploads] = useState<UploadState[]>([])
+  const batch = useBatchUpload(`logo:${brand.id}`)
+  const { data: settings } = useStudioSettings()
+  const { data: usage } = useUsage()
+  const [more, setMore] = useState(140)
   const [drag, setDrag] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [view, setView] = useState<StudioAsset | null>(null)
   const [confirm, setConfirm] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const busy = uploads.some((u) => u.status === 'queued' || u.status === 'uploading')
+  const busy = batch.running
+  const inBatch = batchPending(refs ?? [], brand.logo_trained_at)
   const refresh = () => { qc.invalidateQueries({ queryKey: ['studio', 'assets'] }); qc.invalidateQueries({ queryKey: ['studio', 'usage'] }) }
 
-  const start = useCallback(async (files: File[]) => {
+  const start = async (files: File[]) => {
     const imgs = files.filter((f) => f.type.startsWith('image/'))
     if (!imgs.length) return toast.error('Selecione arquivos de imagem.')
-    const created = await uploadAssets(brand.id, imgs, 'logo_ref', profile!.id, { bytesLeft: 1e9, refsLeft: MAX_LOGOS - (refs?.length ?? 0) }, setUploads)
+    if (!refs) return toast.info('Um instante: carregando a pasta.')
+    const created = await batch.send({ brandId: brand.id, kind: 'logo_ref', userId: profile!.id, files: imgs, max: MAX_LOGOS, pending: inBatch, bytesLeft: (settings?.max_bytes ?? 1073741824) - (usage?.get(brand.id)?.bytes ?? 0), known: refs })
     refresh()
     if (created.length) toast.success(`${created.length} logo(s) enviada(s)`)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brand.id, profile, refs?.length])
+  }
 
   const onDrop = (e: DragEvent) => { e.preventDefault(); setDrag(false); start(Array.from(e.dataTransfer.files)) }
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
@@ -49,16 +54,13 @@ function LogoRefs({ brand }: { brand: Brand }) {
         className={cn('group flex w-full flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-9 text-center transition', drag ? 'border-brand bg-brand-soft/60' : 'border-zinc-300 bg-white/60 hover:border-ink hover:bg-white')}>
         <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-white shadow-card transition group-hover:scale-105"><UploadCloud className="h-6 w-6" /></span>
         <p className="font-display text-base font-semibold tracking-tight">Arraste as logos de referência ou clique para escolher</p>
-        <p className="mt-1 max-w-lg text-sm text-zinc-500">Logos que você admira e quer como nível de qualidade: pode subir até {MAX_LOGOS}. JPG, PNG, WEBP ou SVG · até 25 MB cada.</p>
+        <p className="mt-1 max-w-lg text-sm text-zinc-500">Logos que você admira e quer como nível de qualidade: até {MAX_LOGOS} por vez (neste lote: {Math.min(inBatch, MAX_LOGOS)} de {MAX_LOGOS}); depois de treinar, suba mais. JPG, PNG, WEBP ou SVG · até 25 MB cada.</p>
       </button>
       <input ref={input} type="file" accept="image/*" multiple hidden data-testid="logo-ref-input" onChange={(e) => { if (e.target.files) start(Array.from(e.target.files)); e.target.value = '' }} />
 
-      {uploads.length > 0 && (
-        <div className="card mt-4 p-3 text-sm">
-          <div className="flex items-center justify-between"><b>{busy ? 'Enviando…' : `Envio finalizado · ${uploads.filter((u) => u.status === 'done').length} ok`}</b>{!busy && <button className="btn-ghost btn-sm" onClick={() => setUploads([])}><X className="h-3.5 w-3.5" />Fechar</button>}</div>
-          {uploads.filter((u) => u.status === 'error').map((u) => <p key={u.id} className="mt-1 text-xs text-brand"><b>{u.name}</b>: {u.error}</p>)}
-        </div>
-      )}
+      <BatchProgress batch={batch} />
+      <BatchRest batch={batch} room={MAX_LOGOS - inBatch} noun="logos" onSend={(f) => void start(f)} />
+      <BatchDialog notice={batch.notice} onClose={batch.closeNotice} noun="logos" onTrain={onTrain} />
 
       {sel.size > 0 && (
         <div className="sticky top-2 z-20 mt-4 flex animate-scale-in flex-wrap items-center gap-3 rounded-2xl bg-ink px-4 py-2.5 text-sm text-white shadow-pop">
@@ -74,7 +76,7 @@ function LogoRefs({ brand }: { brand: Brand }) {
             <>
               <p className="mb-2 text-sm text-zinc-500"><b className="text-ink">{total} {total === 1 ? 'logo' : 'logos'}</b> contam para o treino. Favoritas (estrela) são enviadas primeiro ao gerador.</p>
               <div className="stagger grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-7" data-testid="logo-refs">
-                {refs!.map((a) => (
+                {refs!.slice(0, more).map((a) => (
                   <div key={a.id} className={cn('group relative overflow-hidden rounded-2xl bg-white shadow-card ring-2 transition', sel.has(a.id) ? 'ring-brand' : 'ring-transparent hover:ring-zinc-300')}>
                     <button type="button" className="block w-full" onClick={() => setView(a)}><StudioImg path={a.thumb_path ?? a.storage_path} fit="contain" className="aspect-square bg-white" /></button>
                     <button type="button" aria-label="Selecionar" onClick={() => toggle(a.id)} className={cn('absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border-2 transition', sel.has(a.id) ? 'border-brand bg-brand text-white' : 'border-zinc-300 bg-white/80 text-transparent opacity-0 group-hover:opacity-100')}><Check className="h-3.5 w-3.5" /></button>
@@ -82,6 +84,7 @@ function LogoRefs({ brand }: { brand: Brand }) {
                   </div>
                 ))}
               </div>
+              {total > more && <button type="button" className="btn-outline mx-auto mt-4 flex" onClick={() => setMore((n) => n + 140)}>Mostrar mais ({total - more})</button>}
             </>
           )}
       </div>
@@ -154,7 +157,7 @@ export default function Training({ brand, base, onTrained }: { brand: Brand; bas
             <p className="mt-0.5 text-xs text-zinc-500">{brand.is_base ? 'Valem para TODAS as empresas: é o gosto e o nível de acabamento da Forte Company.' : `Valem só para ${brand.name} (somam ao padrão da agência${base?.logo_skill_version ? `, treinado na v${base.logo_skill_version}` : ''}).`}</p>
           </div>
         </div>
-        <LogoRefs brand={brand} />
+        <LogoRefs brand={brand} onTrain={() => void train()} />
       </section>
 
       <section className="card p-6 text-center">

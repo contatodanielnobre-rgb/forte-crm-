@@ -1,12 +1,13 @@
-import { useCallback, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { BookOpen, BrainCircuit, Check, CheckSquare, ChevronDown, Copy, Image as ImageIcon, Save, Star, Tags, Trash2, Type, UploadCloud, X } from 'lucide-react'
+import { BookOpen, BrainCircuit, Check, CheckSquare, ChevronDown, Copy, Image as ImageIcon, Save, Star, Tags, Trash2, Type, UploadCloud } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn, errMsg, fmtBytes } from '@/lib/utils'
 import { ConfirmDialog, Modal, Skeleton, Spinner } from '@/components/ui'
-import { deleteAssets, saveSettings, uploadAssets, useAssets, useStudioSettings, type UploadState } from '@/features/studio/data'
+import { deleteAssets, saveSettings, useAssets, useStudioSettings, useUsage } from '@/features/studio/data'
+import { BatchDialog, BatchProgress, BatchRest, batchPending, useBatchUpload } from '@/features/studio/batch'
 import { StudioImg } from '@/features/studio/ui'
 import type { Brand, StudioAsset } from '@/features/studio/types'
 import { THUMB_CATEGORIES, THUMB_REF_FONTS, THUMB_SKILL, THUMB_TYPE_GUIDE } from '../../../supabase/functions/_shared/thumb-skill'
@@ -87,11 +88,14 @@ function LearnedFonts({ fonts, onReread, busy, total }: { fonts?: Record<string,
 }
 
 /** Thumbnails de referência de uma pasta: envio em lote, categorias (várias por thumbnail), estrela e a observação da IA de cada uma */
-function ThumbRefs({ brand }: { brand: Brand }) {
+function ThumbRefs({ brand, onTrain }: { brand: Brand; onTrain: () => void }) {
   const { profile } = useAuth()
   const qc = useQueryClient()
   const { data: refs, isLoading } = useAssets(brand.id, 'thumb_ref')
-  const [uploads, setUploads] = useState<UploadState[]>([])
+  const batch = useBatchUpload(`thumb:${brand.id}`)
+  const { data: settings } = useStudioSettings()
+  const { data: usage } = useUsage()
+  const [more, setMore] = useState(120)
   const [drag, setDrag] = useState(false)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [view, setView] = useState<StudioAsset | null>(null)
@@ -99,17 +103,18 @@ function ThumbRefs({ brand }: { brand: Brand }) {
   const [filter, setFilter] = useState<string | null>(null)
   const [fontBusy, setFontBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const busy = uploads.some((u) => u.status === 'queued' || u.status === 'uploading')
+  const busy = batch.running
+  const inBatch = batchPending(refs ?? [], brand.thumb_trained_at)
   const refresh = () => { qc.invalidateQueries({ queryKey: ['studio', 'assets'] }); qc.invalidateQueries({ queryKey: ['studio', 'usage'] }) }
 
-  const start = useCallback(async (files: File[]) => {
+  const start = async (files: File[]) => {
     const imgs = files.filter((f) => f.type.startsWith('image/'))
     if (!imgs.length) return toast.error('Selecione arquivos de imagem.')
-    const created = await uploadAssets(brand.id, imgs, 'thumb_ref', profile!.id, { bytesLeft: 1e9, refsLeft: MAX - (refs?.length ?? 0) }, setUploads, 3, { maxSide: 1600 })
+    if (!refs) return toast.info('Um instante: carregando a pasta.')
+    const created = await batch.send({ brandId: brand.id, kind: 'thumb_ref', userId: profile!.id, files: imgs, max: MAX, pending: inBatch, bytesLeft: (settings?.max_bytes ?? 1073741824) - (usage?.get(brand.id)?.bytes ?? 0), maxSide: 1600, compact: true, known: refs })
     refresh()
     if (created.length) toast.success(`${created.length} thumbnail(s) enviada(s)`)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brand.id, profile, refs?.length])
+  }
 
   const counts = useMemo(() => { const m = new Map<string, number>(); (refs ?? []).forEach((a) => (a.tags ?? []).filter(isCat).forEach((t) => m.set(t, (m.get(t) ?? 0) + 1))); return m }, [refs])
   const untagged = (refs ?? []).filter((a) => !(a.tags ?? []).some(isCat)).length
@@ -131,16 +136,13 @@ function ThumbRefs({ brand }: { brand: Brand }) {
         className={cn('group flex w-full flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-9 text-center transition', drag ? 'border-brand bg-brand-soft/60' : 'border-zinc-300 bg-white/60 hover:border-ink hover:bg-white')}>
         <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-white shadow-card transition group-hover:scale-105"><UploadCloud className="h-6 w-6" /></span>
         <p className="font-display text-base font-semibold tracking-tight">Arraste as thumbnails de referência ou clique para escolher</p>
-        <p className="mt-1 max-w-lg text-sm text-zinc-500">As que você fez e as que você estuda. Até {MAX}. A IA lê cada uma e descobre a categoria; você pode corrigir. JPG, PNG ou WEBP.</p>
+        <p className="mt-1 max-w-lg text-sm text-zinc-500">As que você fez e as que você estuda. Até {MAX} por vez (neste lote: {Math.min(inBatch, MAX)} de {MAX}); depois de treinar, suba mais. A IA lê cada uma e descobre a categoria. JPG, PNG ou WEBP.</p>
       </button>
       <input ref={input} type="file" accept="image/*" multiple hidden data-testid="thumb-ref-input" onChange={(e) => { if (e.target.files) start(Array.from(e.target.files)); e.target.value = '' }} />
 
-      {uploads.length > 0 && (
-        <div className="card mt-4 p-3 text-sm">
-          <div className="flex items-center justify-between"><b>{busy ? `Enviando ${uploads.filter((u) => u.status === 'done').length}/${uploads.length}…` : `Envio finalizado · ${uploads.filter((u) => u.status === 'done').length} ok`}</b>{!busy && <button className="btn-ghost btn-sm" onClick={() => setUploads([])}><X className="h-3.5 w-3.5" />Fechar</button>}</div>
-          {uploads.filter((u) => u.status === 'error').map((u) => <p key={u.id} className="mt-1 text-xs text-brand"><b>{u.name}</b>: {u.error}</p>)}
-        </div>
-      )}
+      <BatchProgress batch={batch} />
+      <BatchRest batch={batch} room={MAX - inBatch} noun="thumbnails" onSend={(f) => void start(f)} />
+      <BatchDialog notice={batch.notice} onClose={batch.closeNotice} noun="thumbnails" onTrain={onTrain} />
 
       {total > 0 && (
         <div className="mt-5">
@@ -170,7 +172,7 @@ function ThumbRefs({ brand }: { brand: Brand }) {
         {isLoading ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="aspect-video" />)}</div>
           : !total ? <p className="py-4 text-center text-sm text-zinc-500">Nenhuma thumbnail ainda. Quanto mais exemplos de cada tipo, mais fiel o estilo.</p> : (
             <div className="stagger grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" data-testid="thumb-refs">
-              {shown.map((a) => (
+              {shown.slice(0, more).map((a) => (
                 <div key={a.id} className={cn('group relative overflow-hidden rounded-2xl bg-white shadow-card ring-2 transition', sel.has(a.id) ? 'ring-brand' : 'ring-transparent hover:ring-zinc-300')} data-testid="thumb-ref">
                   <button type="button" className="block w-full" onClick={() => setView(a)}><StudioImg path={a.thumb_path ?? a.storage_path} className="aspect-video" /></button>
                   <button type="button" aria-label="Selecionar" onClick={() => toggle(a.id)} className={cn('absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border-2 transition', sel.has(a.id) ? 'border-brand bg-brand text-white' : 'border-white/80 bg-black/30 text-transparent opacity-0 group-hover:opacity-100')}><Check className="h-3.5 w-3.5" /></button>
@@ -184,6 +186,7 @@ function ThumbRefs({ brand }: { brand: Brand }) {
               ))}
             </div>
           )}
+        {shown.length > more && <button type="button" className="btn-outline mx-auto mt-4 flex" onClick={() => setMore((n) => n + 120)}>Mostrar mais ({shown.length - more})</button>}
       </div>
 
       {view && (
@@ -271,7 +274,7 @@ export default function Training({ brand, base, onTrained }: { brand: Brand; bas
             <p className="mt-0.5 text-xs text-zinc-500">{brand.is_base ? 'Valem para TODOS os canais: é o estilo e o nível da Forte Company.' : `Valem só para ${brand.name} (somam ao padrão da agência${base?.thumb_skill_version ? `, treinado na v${base.thumb_skill_version}` : ''}).`}</p>
           </div>
         </div>
-        <ThumbRefs brand={brand} />
+        <ThumbRefs brand={brand} onTrain={() => void train(false)} />
       </section>
 
       <section className="card p-6 text-center">

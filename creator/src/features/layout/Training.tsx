@@ -9,8 +9,9 @@ import { saveSettings, useStudioSettings } from '@/features/studio/data'
 import { StudioImg } from '@/features/studio/ui'
 import type { Brand } from '@/features/studio/types'
 import { LAYOUT_CATEGORIES, LAYOUT_SECTIONS, LAYOUT_SKILL, LAYOUT_STYLES } from '../../../supabase/functions/_shared/layout-skill'
-import { createSites, deleteSites, runLayoutTraining, saveLayoutNotes, tagSites, updateSite, useLayoutSites, useSiteAssets, useSiteCovers, type NewSiteGroup } from './data'
+import { MAX_BATCH_SLICES, createSites, deleteSites, runLayoutTraining, saveLayoutNotes, tagSites, updateSite, useLayoutSites, useSiteAssets, useSiteCovers, type NewSiteGroup } from './data'
 import { ACCEPT_SITE, isSiteFile } from './slice'
+import { BatchDialog, type BatchNotice } from '@/features/studio/batch'
 import type { LayoutObs, LayoutSite } from './types'
 
 const catLabel = (id: string) => LAYOUT_CATEGORIES.find((c) => c.id === id)?.label.split(' (')[0].split(' / ')[0] ?? id
@@ -34,26 +35,35 @@ function ObsView({ o }: { o: LayoutObs }) {
 }
 
 /** Janela para enviar os sites: cada arquivo vira um site, ou todos juntos viram um site só */
-function NewSitesModal({ files, brand, onClose, onDone }: { files: File[]; brand: Brand; onClose: () => void; onDone: () => void }) {
+function NewSitesModal({ files, brand, onClose, onDone }: { files: File[]; brand: Brand; onClose: () => void; onDone: (notice: BatchNotice | null, rest: File[]) => void }) {
   const { profile } = useAuth()
   const [mode, setMode] = useState<'each' | 'one'>(files.length > 1 ? 'each' : 'one')
   const [name, setName] = useState(files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : '')
   const [url, setUrl] = useState('')
   const [cats, setCats] = useState<string[]>([])
   const [busy, setBusy] = useState<{ text: string; pct: number } | null>(null)
+  const ctrl = useRef<AbortController | null>(null)
+  const [stopping, setStopping] = useState(false)
   const toggle = (id: string) => setCats((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id].slice(-2)))
   const go = async () => {
     if (!profile) return
     const groups: NewSiteGroup[] = mode === 'each'
       ? files.map((f) => ({ name: f.name.replace(/\.[^.]+$/, ''), categories: cats, files: [f] }))
       : [{ name: name.trim() || 'Site', url, categories: cats, files }]
-    setBusy({ text: 'Começando…', pct: 1 })
-    try { const r = await createSites(brand.id, profile.id, groups, (text, pct) => setBusy({ text, pct })); toast.success(`${r.length} site(s) enviado(s). Treine para a IA aprender com eles.`); onDone() }
-    catch (e) { toast.error(errMsg(e)); setBusy(null) }
+    setBusy({ text: 'Começando…', pct: 1 }); setStopping(false)
+    const c = new AbortController(); ctrl.current = c
+    try {
+      const r = await createSites(brand.id, profile.id, groups, (text, pct) => setBusy({ text, pct }), { trainedAt: brand.layout_trained_at, signal: c.signal })
+      const left = groups.slice(r.sites.length).flatMap((g) => g.files)
+      const missing = groups.length - r.sites.length
+      if (r.sites.length) toast.success(`${r.sites.length} site(s) enviado(s). Treine para a IA aprender com eles.`)
+      if (r.stopped === 'user') toast.info(`Envio parado. ${missing} site(s) ficaram de fora.`)
+      onDone(r.stopped === 'limit' || r.stopped === 'storage' ? { sent: r.sites.length, failed: 0, same: 0, left: missing, stopped: r.stopped, max: MAX_BATCH_SLICES, filled: r.stopped === 'limit' ? MAX_BATCH_SLICES : r.filled } : null, r.stopped ? left : [])
+    } catch (e) { toast.error(errMsg(e)); setBusy(null) }
   }
   return (
     <Modal open onClose={busy ? () => undefined : onClose} size="lg" title="Enviar sites de referência" subtitle={`${files.length} arquivo(s). A IA lê cada site e descobre a categoria sozinha; você pode corrigir depois.`}
-      footer={<><button className="btn-outline" onClick={onClose} disabled={!!busy}>Cancelar</button><button className="btn-brand" onClick={go} disabled={!!busy} data-testid="sites-send">{busy ? <><Spinner className="h-4 w-4 text-white" />Enviando…</> : 'Enviar'}</button></>}>
+      footer={<>{busy ? <button className="btn-danger" onClick={() => { setStopping(true); ctrl.current?.abort() }} disabled={stopping} data-testid="sites-stop">{stopping ? 'Parando ao fim deste site…' : 'Parar envio'}</button> : <button className="btn-outline" onClick={onClose}>Cancelar</button>}<button className="btn-brand" onClick={go} disabled={!!busy} data-testid="sites-send">{busy ? <><Spinner className="h-4 w-4 text-white" />Enviando…</> : 'Enviar'}</button></>}>
       <div className="space-y-4">
         <ul className="max-h-32 space-y-1 overflow-auto rounded-xl border border-zinc-200 p-2 text-xs">{files.map((f) => <li key={f.name + f.size} className="flex items-center gap-2 text-zinc-700">{fileIcon(f)}<span className="truncate">{f.name}</span><span className="ml-auto shrink-0 text-zinc-400">{(f.size / 1048576).toFixed(1)} MB</span></li>)}</ul>
         {files.length > 1 && (
@@ -112,12 +122,14 @@ function SiteModal({ site, onClose, onChanged }: { site: LayoutSite; onClose: ()
 }
 
 /** Sites de referência de uma pasta: envio em lote (print, PDF, vídeo), categorias, estrela e a leitura da IA */
-function SiteRefs({ brand }: { brand: Brand }) {
+function SiteRefs({ brand, onTrain }: { brand: Brand; onTrain: () => void }) {
   const qc = useQueryClient()
   const { data: sites, isLoading } = useLayoutSites(brand.id)
   const { data: covers } = useSiteCovers(brand.id)
   const [drag, setDrag] = useState(false)
   const [pending, setPending] = useState<File[] | null>(null)
+  const [notice, setNotice] = useState<BatchNotice | null>(null)
+  const [rest, setRest] = useState<File[]>([])
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [view, setView] = useState<LayoutSite | null>(null)
   const [confirm, setConfirm] = useState(false)
@@ -146,9 +158,17 @@ function SiteRefs({ brand }: { brand: Brand }) {
         className={cn('group flex w-full flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-9 text-center transition', drag ? 'border-brand bg-brand-soft/60' : 'border-zinc-300 bg-white/60 hover:border-ink hover:bg-white')}>
         <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-white shadow-card transition group-hover:scale-105"><UploadCloud className="h-6 w-6" /></span>
         <p className="font-display text-base font-semibold tracking-tight">Arraste os sites de referência ou clique para escolher</p>
-        <p className="mt-1 max-w-xl text-sm text-zinc-500">Prints da página inteira, vários prints, PDF ou vídeo de rolagem. Quantos quiser (50, 100, 300…), e pode subir mais depois e treinar de novo. PNG, JPG, WEBP, PDF, WEBM ou MP4.</p>
+        <p className="mt-1 max-w-xl text-sm text-zinc-500">Prints da página inteira, vários prints, PDF ou vídeo de rolagem. Lotes de até 1500 recortes (cerca de 150 sites): treine e suba mais. PNG, JPG, WEBP, PDF, WEBM ou MP4.</p>
       </button>
       <input ref={input} type="file" accept={ACCEPT_SITE} multiple hidden data-testid="layout-ref-input" onChange={(e) => { if (e.target.files) pick(Array.from(e.target.files)); e.target.value = '' }} />
+
+      {rest.length > 0 && !pending && (
+        <div className="card mt-4 flex flex-wrap items-center gap-3 p-4" data-testid="batch-rest">
+          <p className="min-w-[200px] flex-1 text-sm"><b>{rest.length} arquivo(s)</b> que você escolheu não foram enviados.</p>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setRest([])}>Descartar</button>
+          <button type="button" className="btn-brand btn-sm" onClick={() => { setPending(rest); setRest([]) }}><UploadCloud className="h-3.5 w-3.5" />Enviar agora</button>
+        </div>
+      )}
 
       {total > 0 && (
         <div className="mt-5">
@@ -200,7 +220,8 @@ function SiteRefs({ brand }: { brand: Brand }) {
           )}
       </div>
 
-      {pending && <NewSitesModal files={pending} brand={brand} onClose={() => setPending(null)} onDone={() => { setPending(null); refresh() }} />}
+      {pending && <NewSitesModal files={pending} brand={brand} onClose={() => setPending(null)} onDone={(n, left) => { setPending(null); setNotice(n); setRest(left); refresh() }} />}
+      <BatchDialog notice={notice} onClose={() => setNotice(null)} noun="site(s)" onTrain={onTrain} steps={['Treinar este lote', 'Subir os próximos sites']} trainHint={`Cada lote leva até ${MAX_BATCH_SLICES} recortes (cerca de 150 sites). Treine a IA com este lote e depois suba os próximos.`} />
       {view && <SiteModal site={view} onClose={() => setView(null)} onChanged={refresh} />}
       <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={() => remove(sel.size === 0 && view ? [view] : (sites ?? []).filter((s) => sel.has(s.id)))} danger title="Excluir sites" message="Os sites e os recortes serão apagados. Para a IA esquecer o estilo deles, treine novamente depois." confirmLabel="Excluir" />
     </div>
@@ -265,7 +286,7 @@ export default function Training({ brand, base, onTrained }: { brand: Brand; bas
             <p className="mt-0.5 text-xs text-zinc-500">{brand.is_base ? 'Valem para TODOS os projetos: é o estilo e o nível da Forte Company.' : `Valem só para ${brand.name} (somam ao padrão da agência${base?.layout_skill_version ? `, treinado na v${base.layout_skill_version}` : ''}).`}</p>
           </div>
         </div>
-        <SiteRefs brand={brand} />
+        <SiteRefs brand={brand} onTrain={() => void train(false)} />
       </section>
 
       <section className="card p-6 text-center">

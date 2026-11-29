@@ -67,9 +67,21 @@ const spread = <T,>(list: T[], n: number): T[] => (list.length <= n ? list : Arr
 export interface NewSiteGroup { name: string; url?: string; categories: string[]; files: File[] }
 
 /** Fatia cada arquivo (print, PDF, vídeo) em recortes e sobe tudo; cada grupo vira UM site */
-export async function createSites(brandId: string, userId: string, groups: NewSiteGroup[], onStep: (text: string, pct: number) => void) {
+export const MAX_BATCH_SLICES = 1500
+export interface SitesEnd { sites: LayoutSite[]; stopped: 'limit' | 'storage' | 'user' | null; filled: number }
+
+/** Para sozinho quando o lote enche (ou no botão Parar): o que já subiu fica, e o resto volta como "não enviado" */
+export async function createSites(brandId: string, userId: string, groups: NewSiteGroup[], onStep: (text: string, pct: number) => void, opts: { trainedAt?: string | null; signal?: AbortSignal } = {}): Promise<SitesEnd> {
   const created: LayoutSite[] = []
+  let counter = supabase.from('studio_assets').select('id', { count: 'exact', head: true }).eq('brand_id', brandId).eq('kind', 'site_ref')
+  if (opts.trainedAt) counter = counter.gt('created_at', opts.trainedAt)
+  const { count, error: countError } = await counter
+  if (countError) throw new Error(translateError(countError.message))
+  let filled = count ?? 0
+  const end = (stopped: SitesEnd['stopped']): SitesEnd => ({ sites: created, stopped, filled })
   for (let g = 0; g < groups.length; g++) {
+    if (opts.signal?.aborted) return end('user')
+    if (filled >= MAX_BATCH_SLICES) return end('limit')
     const grp = groups[g]
     const label = `${grp.name} (${g + 1}/${groups.length})`
     onStep(`Preparando ${label}…`, Math.round((g / groups.length) * 100))
@@ -80,6 +92,8 @@ export async function createSites(brandId: string, userId: string, groups: NewSi
     }
     if (!slices.length) throw new Error(`${grp.name}: não consegui ler nenhuma imagem.`)
     slices = spread(slices, MAX_SLICES_PER_SITE)
+    if (opts.signal?.aborted) return end('user')
+    if (filled + slices.length > MAX_BATCH_SLICES) return end('limit')
     const site = must(await supabase.from('layout_sites').insert({ brand_id: brandId, created_by: userId, name: grp.name.slice(0, 200) || 'Site', url: grp.url?.trim() || null, categories: grp.categories }).select('*').single()) as LayoutSite
     const paths: string[] = []
     try {
@@ -95,14 +109,17 @@ export async function createSites(brandId: string, userId: string, groups: NewSi
       const { error } = await supabase.from('studio_assets').insert(rows)
       if (error) throw new Error(translateError(error.message))
       created.push(site)
+      filled += rows.length
     } catch (e) {
       await supabase.from('layout_sites').delete().eq('id', site.id)
       if (paths.length) await removeObjects(paths, BUCKET_STUDIO).catch(() => null)
+      const msg = e instanceof Error ? e.message : String(e)
+      if (/Limite de .*atingido/i.test(msg)) return end(/armazenamento/i.test(msg) ? 'storage' : 'limit')
       throw e
     }
   }
   onStep('Pronto', 100)
-  return created
+  return end(null)
 }
 
 export const observeSite = (siteId: string) => studioGenerate<{ observation: LayoutSite['observation']; categories: string[] }>({ action: 'layout_observe', site_id: siteId })

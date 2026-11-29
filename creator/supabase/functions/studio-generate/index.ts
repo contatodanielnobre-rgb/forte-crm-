@@ -29,7 +29,8 @@ import { fetchSite } from "../_shared/site.ts";
 import { clampBody, copied, pathAllowed, publicError, UNAVAILABLE } from "../_shared/guard.ts";
 import { issueInMessage, watchProviders } from "../_shared/provider-watch.ts";
 import { openaiImage, costFromUsage as usageCost } from "../_shared/openai-image.ts";
-import { artBlock, type Art } from "../_shared/art.ts";
+import { artBlock, chatJson, type Art } from "../_shared/art.ts";
+import { planSystem as festivePlanSystem, readPlan as readFestive, trainSystem as festiveTrainSystem } from "../_shared/festive.ts";
 import { carouselStudio } from "../_shared/art-build.ts";
 import { DESCRIBE_SYSTEM, describePrompt, isCast, selectImageRefs, transcribeAudio, vocabularyPrompt, type Attachment, type CastItem, type CompetitorPlan, type LogoPlan } from "../_shared/elements.ts";
 import { ANALYZE_SYSTEM, sanitizePlan, sanitizeStyle, videoPlanSystem, videoPlanUser, type VideoPlanInput } from "../_shared/video.ts";
@@ -309,10 +310,10 @@ Deno.serve(async (req) => {
 
 // ---------- Kriar AI: permissões e créditos do cliente ----------
 /** Treinar as ferramentas é só dos administradores: o cliente usa o que foi treinado. */
-const ADMIN_ONLY = new Set(["train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train"]);
+const ADMIN_ONLY = new Set(["train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
 const TEXT_ACTIONS = new Set(["thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
-const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
+const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
 /** ação de imagem → tabela, campo do id e tabela "mãe", que guarda a qualidade escolhida */
 const IMAGE_ROWS: Record<string, [string, string, string]> = {
   image: ["studio_images", "image_id", "studio_generations"], edit: ["studio_images", "image_id", "studio_generations"],
@@ -445,6 +446,8 @@ async function route(ctx: Ctx, action: string, body: Record<string, unknown>): P
     if (action === "plan") return await plan(ctx, body);
     if (action === "enhance") return await enhance(ctx, body);
     if (action === "studio_art") return await prepareArt(ctx, body);
+    if (action === "festive_train") return await festiveTrain(ctx, body);
+    if (action === "festive_create") return await festiveCreate(ctx, body);
     if (action === "route_brief") return await routeBrief(ctx, body);
     if (action === "train") return await train(ctx, body);
     if (action === "ideate") return await ideate(ctx, body);
@@ -523,6 +526,88 @@ async function rollup(ctx: Ctx, generationId: string) {
 
 /** O "estúdio" do carrossel: sistema visual e direção de cada slide, feitos uma vez por um diretor de arte que vê as
  *  referências do treino. Se algo falhar, a geração segue sem a ficha (nunca trava por causa dela). */
+// ---------- datas comemorativas ----------
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Fortaleza" }).format(new Date());
+const festiveTag = (f: { slug: string; year: number }) => `${f.slug}-${f.year}`;
+async function festiveEvent(ctx: Ctx, id: unknown) {
+  const { data } = await ctx.admin.from("kreator_festive").select("*").eq("id", String(id ?? "")).maybeSingle();
+  if (!data) throw new Fail("Data não encontrada.", 404);
+  return data as { id: string; slug: string; year: number; name: string; day: string; opens_on: string; skill_doc: string | null; notes: string };
+}
+async function festiveRefs(ctx: Ctx, f: { slug: string; year: number }, limit: number) {
+  const { data: base } = await ctx.admin.from("studio_brands").select("id").eq("is_base", true).maybeSingle();
+  const { data } = await ctx.admin.from("studio_assets").select("id, storage_path, thumb_path, favorite, label").eq("brand_id", base?.id ?? "-").eq("kind", "festive_ref").contains("tags", [festiveTag(f)]).order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
+  const all = (data ?? []) as { id: string; storage_path: string; thumb_path: string | null; favorite: boolean; label: string | null }[];
+  // os exemplos escolhidos primeiro; o resto espalhado pelo acervo
+  const top = all.filter((a) => a.favorite).slice(0, Math.ceil(limit / 2));
+  const rest = all.filter((a) => !top.includes(a)).sort(() => Math.random() - 0.5).slice(0, limit - top.length);
+  return { all, picked: [...top, ...rest], baseId: base?.id as string | undefined };
+}
+async function readImage(ctx: Ctx, path: string) {
+  const { data, error } = await ctx.admin.storage.from("studio").download(path);
+  if (error || !data) return null;
+  return { type: "image_url", image_url: { url: `data:${data.type || "image/jpeg"};base64,${bytesToB64(new Uint8Array(await data.arrayBuffer()))}`, detail: "low" } };
+}
+
+async function festiveTrain(ctx: Ctx, body: Record<string, unknown>) {
+  const f = await festiveEvent(ctx, body.event_id);
+  if (typeof body.notes === "string") { f.notes = body.notes.trim().slice(0, 2000); await ctx.admin.from("kreator_festive").update({ notes: f.notes }).eq("id", f.id); }
+  const { all, picked } = await festiveRefs(ctx, f, 24);
+  if (all.length < 3) throw new Fail("Envie pelo menos 3 imagens desta data antes de treinar.");
+  const { key, model } = await textKey(ctx);
+  const parts: unknown[] = [{ type: "text", text: `Referências de ${f.name} ${f.year}.${f.notes ? ` Orientações do dono: ${f.notes.slice(0, 2000)}` : ""}` }];
+  for (const [i, r] of picked.entries()) { const img = await readImage(ctx, r.thumb_path ?? r.storage_path); if (img) parts.push({ type: "text", text: `Referência ${i + 1}:` }, img); }
+  const { data } = await chatJson({ key, model, system: festiveTrainSystem(f.name, f.year), parts, timeoutMs: 120_000 });
+  const out = (data ?? {}) as { manual?: string; summary?: string; paths?: unknown[] };
+  const manual = String(out.manual ?? "").trim();
+  if (manual.length < 200) throw new Fail("A IA não conseguiu montar o manual. Tente de novo.", 502);
+  const { error } = await ctx.admin.from("kreator_festive").update({ skill_doc: manual.slice(0, 20_000), analysis: { summary: out.summary ?? "", paths: out.paths ?? [] }, trained_at: new Date().toISOString(), trained_refs: all.length }).eq("id", f.id);
+  if (error) throw new Fail("Não consegui guardar o treino.", 500);
+  return { ok: true, summary: String(out.summary ?? ""), paths: out.paths ?? [], refs: all.length };
+}
+
+async function festiveCreate(ctx: Ctx, body: Record<string, unknown>) {
+  const f = await festiveEvent(ctx, body.event_id);
+  if (ctx.brands && !(today() >= f.opens_on && today() <= f.day)) throw new Fail(`O estúdio de ${f.name} abre perto da data.`, 403, "festive_closed");
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("*").eq("id", String(body.brand_id ?? "")).maybeSingle();
+  if (!brand) throw new Fail("Escolha a empresa.", 404);
+  const details = String(body.details ?? "").trim().slice(0, 2500), company = String(body.company ?? brand.name).trim().slice(0, 120);
+  if (details.length < 3) throw new Fail("Conte o que a arte precisa dizer.");
+  const aspect = ["4:5", "1:1", "9:16", "16:9"].includes(String(body.aspect)) ? String(body.aspect) : "4:5";
+  const quality = ["low", "medium", "high", "4k"].includes(String(body.quality)) ? String(body.quality) : "high";
+  // sem treino deste ano, vale o do ano anterior da mesma data
+  let manual = f.skill_doc;
+  if (!manual) manual = (await ctx.admin.from("kreator_festive").select("skill_doc").eq("slug", f.slug).not("skill_doc", "is", null).order("year", { ascending: false }).limit(1).maybeSingle()).data?.skill_doc ?? null;
+  const { picked } = await festiveRefs(ctx, f, 8);
+  const { data: logos } = await ctx.admin.from("studio_assets").select("id, storage_path, thumb_path, label").eq("brand_id", brand.id).eq("kind", "logo").order("favorite", { ascending: false }).order("created_at").limit(3);
+  const marks = ((logos ?? []) as { id: string; storage_path: string; thumb_path: string | null; label: string | null }[]).sort((a, b) => Number(b.id === brand.logo_asset_id) - Number(a.id === brand.logo_asset_id));
+  const { key, model } = await textKey(ctx);
+  const parts: unknown[] = [{ type: "text", text: `EMPRESA: ${company}
+Ramo: ${brand.segment ?? "não informado"}
+Cores da marca: ${JSON.stringify(brand.colors ?? []).slice(0, 600)}
+O QUE A PESSOA PEDIU: """${details}"""
+Formato: ${aspect}` }];
+  for (const [i, r] of picked.entries()) { const img = await readImage(ctx, r.thumb_path ?? r.storage_path); if (img) parts.push({ type: "text", text: `Referência ${i + 1}:` }, img); }
+  for (const [i, m] of marks.entries()) { const img = await readImage(ctx, m.thumb_path ?? m.storage_path); if (img) parts.push({ type: "text", text: `Logo da empresa, versão ${i + 1}${m.label ? ` (${m.label})` : ""}:` }, img); }
+  const system = festivePlanSystem({ event: f.name, day: f.day.split("-").reverse().join("/"), manual: manual ?? "Sem manual ainda: use as boas práticas de design para a data, com elementos temáticos de bom gosto.", brandName: company, refs: picked.length, logos: marks.length });
+  const { data } = await chatJson({ key, model, system, parts, timeoutMs: 100_000 });
+  const plan = readFestive(data, picked.map((r) => r.id));
+  if (!plan) throw new Fail("Não consegui planejar a arte. Tente de novo.", 502);
+  const s = await settings(ctx);
+  const { data: gen, error } = await ctx.admin.from("studio_generations").insert({
+    brand_id: brand.id, created_by: ctx.userId, model_id: s.default_model, kind: "static", aspect, quality, input_mode: "text", input_text: `${f.name}: ${details}`, status: "running",
+    meta: { total: 1, festive: festiveTag(f), festive_name: f.name },
+  }).select("id").single();
+  if (error || !gen) throw new Fail("Não consegui abrir a criação.", 500);
+  const logo = marks[Math.min(marks.length, plan.logoIndex) - 1];
+  const { data: image, error: e2 } = await ctx.admin.from("studio_images").insert({
+    generation_id: gen.id, brand_id: brand.id, slide_index: 1, role: "estático", slide_text: plan.text || null, slide_notes: details.slice(0, 900), prompt: plan.text || null, ref_asset_ids: logo ? [logo.id] : [], status: "queued",
+  }).select("id").single();
+  if (e2 || !image) { await ctx.admin.from("studio_generations").delete().eq("id", gen.id); throw new Fail("Não consegui abrir a criação.", 500); }
+  await ctx.admin.from("studio_art").insert({ generation_id: gen.id, data: plan.art });
+  return { ok: true, generation_id: gen.id, image_id: image.id };
+}
+
 async function prepareArt(ctx: Ctx, body: Record<string, unknown>) {
   const { data: gen } = await ctx.asCaller.from("studio_generations").select("*").eq("id", String(body.generation_id ?? "")).maybeSingle();
   if (!gen) throw new Fail("Geração não encontrada ou sem permissão.", 404);
@@ -1000,7 +1085,7 @@ async function logoIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const sys = logoIdeateSystem({ baseDoc: base?.logo_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.logo_skill_doc, extra: noteOf(s, "logo_rules"), count });
   const userText = logoIdeateUser({ form, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine, count, usedConcepts: Array.isArray(body.used) ? (body.used as unknown[]).map(String).slice(0, 16) : [] });
   // referências visuais do treino: a IA VÊ logos reais (variadas, sem repetir as usadas há pouco) e escolhe o que emular em cada conceito
-  const { data: pool } = await ctx.admin.from("studio_assets").select("id, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "logo_ref").limit(300);
+  const { data: pool } = await ctx.admin.from("studio_assets").select("id, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "logo_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
   const { data: recentV } = await ctx.admin.from("logo_versions").select("concept").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(16);
   const usedIds = new Set((recentV ?? []).flatMap((v) => ((v.concept as { refs?: { id?: string }[] })?.refs ?? []).map((r) => r.id).filter(Boolean) as string[]));
   const cands = [...(pool ?? [])].sort((a, b) => (Number(b.favorite) * 4 - (usedIds.has(b.id) ? 8 : 0) + Math.random() * 6) - (Number(a.favorite) * 4 - (usedIds.has(a.id) ? 8 : 0) + Math.random() * 6)).slice(0, 12);
@@ -1063,7 +1148,7 @@ async function logoImage(ctx: Ctx, body: Record<string, unknown>) {
           picks = wanted.map((r) => { const a = (got ?? []).find((x) => x.id === r.id); return a ? { id: a.id as string, storage_path: a.storage_path as string, take: r.take } : null; }).filter(Boolean) as typeof picks;
         }
         if (!picks.length) {
-          const { data: pool } = await ctx.admin.from("studio_assets").select("id, storage_path, favorite").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "logo_ref").limit(300);
+          const { data: pool } = await ctx.admin.from("studio_assets").select("id, storage_path, favorite").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "logo_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
           picks = [...(pool ?? [])].sort((a, b) => (Number(b.favorite) * 3 + Math.random() * 6) - (Number(a.favorite) * 3 + Math.random() * 6)).slice(0, 3).map((a) => ({ id: a.id as string, storage_path: a.storage_path as string, take: "acabamento, rigor e equilíbrio" }));
         }
         for (const a of picks.slice(0, 3)) { refs.push(await download(ctx, a.storage_path)); attach.push({ role: "style", note: a.take }); }
@@ -1152,6 +1237,26 @@ async function logoBrandingImage(ctx: Ctx, body: Record<string, unknown>) {
 }
 
 
+// ---------- treino em vários lotes ----------
+/** lê a pasta inteira em páginas (o banco devolve no máximo 1000 linhas por vez) */
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data, error } = await page(from, from + 999);
+    if (error) throw new Fail("Não consegui ler as imagens do treino. Tente de novo.", 500);
+    const rows = (data ?? []) as T[];
+    all.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return all;
+}
+/** o manual é escrito a partir de uma amostra de tamanho fixo (lista do mais novo para o mais antigo): metade são as mais novas, o resto fica espalhado por todos os lotes anteriores */
+function sampleForManual<T>(list: T[], n: number): T[] {
+  if (list.length <= n) return list;
+  const head = list.slice(0, Math.floor(n / 2)), tail = list.slice(head.length), m = n - head.length;
+  return [...head, ...Array.from({ length: m }, (_, i) => tail[Math.floor((i * tail.length) / m)])];
+}
+
 // ---------- criador de thumbnails ----------
 /** Passo 1 do treino: a IA de visão observa até 8 thumbnails por chamada (posição, expressão, texto, paleta…) e já sugere as categorias */
 const NL2 = String.fromCharCode(10, 10);
@@ -1204,8 +1309,8 @@ async function thumbTrain(ctx: Ctx, body: Record<string, unknown>) {
   const brandId = String(body.brand_id ?? "");
   const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, thumb_skill_version, thumb_analysis, thumb_notes").eq("id", brandId).single();
   if (!brand) throw new Fail("Pasta não encontrada.", 404);
-  const { data: assets } = await ctx.admin.from("studio_assets").select("id, tags, meta").eq("brand_id", brandId).eq("kind", "thumb_ref");
-  const total = assets?.length ?? 0;
+  const assets = await allRows<{ id: string; tags: string[] | null; meta: unknown }>((a, b) => ctx.admin.from("studio_assets").select("id, tags, meta").eq("brand_id", brandId).eq("kind", "thumb_ref").order("created_at", { ascending: false }).order("id").range(a, b));
+  const total = assets.length;
   if (!total) throw new Fail("Envie thumbnails de referência antes de treinar.", 400, "no_refs");
   let analysis: ThumbAnalysis | null = null;
   const observed = (assets ?? []).filter((a) => a.meta);
@@ -1214,11 +1319,14 @@ async function thumbTrain(ctx: Ctx, body: Record<string, unknown>) {
   if (body.analyze === false && stats) analysis = { ...((brand.thumb_analysis as ThumbAnalysis | null) ?? {}), stats, fonts };
   if (body.analyze !== false && observed.length) {
     const { key, model } = await textKey(ctx);
-    const obs = observed.map((a, i) => ({ index: i, o: a.meta as ThumbObs, tags: ((a.tags ?? []) as string[]) }));
+    const obs = sampleForManual(observed, 200).map((a, i) => ({ index: i, o: a.meta as ThumbObs, tags: ((a.tags ?? []) as string[]) }));
     const groups: Record<string, number[]> = {};
     for (const x of obs) { const cs = x.tags.filter((t) => THUMB_CATEGORIES.some((c) => c.id === t)); for (const c of (cs.length ? cs : x.o.categories)) (groups[c] ??= []).push(x.index); }
+    // as contagens por categoria são da pasta inteira, não só da amostra
+    const counts: Record<string, number> = {};
+    for (const a of observed) { const cs = ((a.tags ?? []) as string[]).filter((t) => THUMB_CATEGORIES.some((c) => c.id === t)); for (const c of (cs.length ? cs : (a.meta as ThumbObs).categories ?? [])) counts[c] = (counts[c] ?? 0) + 1; }
     let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, THUMB_SYNTH_SYSTEM, thumbSynthUser(obs.map((x) => ({ index: x.index, o: x.o })), groups), true)); } catch { throw new Fail("A IA devolveu um manual fora do formato. Tente de novo.", 502); }
-    analysis = sanitizeThumbAnalysis(parsed, Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])), stats, fonts);
+    analysis = sanitizeThumbAnalysis(parsed, counts, stats, fonts);
   }
   const version = (brand.thumb_skill_version ?? 0) + 1;
   const doc = compileThumbSkill({ name: brand.name, isBase: brand.is_base, analysis: analysis ?? brand.thumb_analysis, refs: total, version, extra: brand.thumb_notes });
@@ -1250,7 +1358,7 @@ async function thumbIdeate(ctx: Ctx, body: Record<string, unknown>) {
   for (const [k, v] of Object.entries((brand.thumb_analysis as ThumbAnalysis | null)?.fonts ?? {})) if (hasLearned({ [k]: v }, k) || !fonts[k]) fonts[k] = v;
   const sys = thumbIdeateSystem({ baseDoc: base?.thumb_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.thumb_skill_doc, extra: noteOf(s, "thumb_rules"), count, categories: form.categories, fonts });
   const isCat = (t: string) => THUMB_CATEGORIES.some((c) => c.id === t);
-  const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "thumb_ref").not("meta", "is", null).limit(500);
+  const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "thumb_ref").not("meta", "is", null).order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(500);
   const items = (pool ?? []).map((a) => ({ id: a.id as string, tags: ((a.tags ?? []) as string[]).filter(isCat), favorite: !!a.favorite, obs: a.meta as ThumbObs, storage_path: a.storage_path as string, thumb_path: a.thumb_path as string | null }));
   const exemplars = exemplarsBlock(items.map((a) => ({ obs: a.obs, tags: a.tags })), form.categories);
   // memória: o que as thumbnails recentes da pasta usaram (refs, cores, fontes) para variar
@@ -1329,7 +1437,7 @@ async function thumbImage(ctx: Ctx, body: Record<string, unknown>) {
           picks = wanted.map((r) => { const a = (got ?? []).find((x) => x.id === r.id); return a ? { id: a.id as string, storage_path: a.storage_path as string, take: r.take } : null; }).filter(Boolean) as typeof picks;
         }
         if (!picks.length) {
-          const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, favorite, meta, storage_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "thumb_ref").limit(500);
+          const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, favorite, meta, storage_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "thumb_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(500);
           const items = (pool ?? []).map((a) => ({ id: a.id as string, tags: ((a.tags ?? []) as string[]), favorite: !!a.favorite, obs: a.meta as ThumbObs | null, storage_path: a.storage_path as string }));
           picks = pickRefCandidates(items, concept.category ? [concept.category] : form.categories, new Set(), 3).map((a) => ({ id: a.id, storage_path: a.storage_path, take: "craft, framing, lighting, color grading and text treatment" }));
         }
@@ -1393,8 +1501,8 @@ async function layoutTrain(ctx: Ctx, body: Record<string, unknown>) {
   const brandId = String(body.brand_id ?? "");
   const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, layout_skill_version, layout_analysis, layout_notes").eq("id", brandId).single();
   if (!brand) throw new Fail("Pasta não encontrada.", 404);
-  const { data: sites } = await ctx.admin.from("layout_sites").select("id, name, categories, observation").eq("brand_id", brandId);
-  const total = sites?.length ?? 0;
+  const sites = await allRows<{ id: string; name: string; categories: string[] | null; observation: unknown }>((a, b) => ctx.admin.from("layout_sites").select("id, name, categories, observation").eq("brand_id", brandId).order("created_at", { ascending: false }).order("id").range(a, b));
+  const total = sites.length;
   if (!total) throw new Fail("Envie sites de referência antes de treinar.", 400, "no_refs");
   const observed = (sites ?? []).filter((s) => s.observation);
   const isCat = (t: string) => LAYOUT_CATEGORIES.some((c) => c.id === t);
@@ -1404,10 +1512,13 @@ async function layoutTrain(ctx: Ctx, body: Record<string, unknown>) {
   if (body.analyze === false && stats) analysis = { stats };
   if (body.analyze !== false && items.length) {
     const { key, model } = await textKey(ctx);
+    const sample = sampleForManual(items, 120);
     const groups: Record<string, number[]> = {};
-    items.forEach((x, i) => { for (const c of (x.tags.length ? x.tags : x.o.categories)) (groups[c] ??= []).push(i); });
-    let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, LAYOUT_SYNTH_SYSTEM, layoutSynthUser(items.map((x, i) => ({ index: i, o: x.o, name: x.name })), groups), true)); } catch { throw new Fail("A IA devolveu um manual fora do formato. Tente de novo.", 502); }
-    analysis = sanitizeLayoutAnalysis(parsed, Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])), stats);
+    sample.forEach((x, i) => { for (const c of (x.tags.length ? x.tags : x.o.categories)) (groups[c] ??= []).push(i); });
+    const counts: Record<string, number> = {};
+    for (const x of items) for (const c of (x.tags.length ? x.tags : x.o.categories)) counts[c] = (counts[c] ?? 0) + 1;
+    let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, LAYOUT_SYNTH_SYSTEM, layoutSynthUser(sample.map((x, i) => ({ index: i, o: x.o, name: x.name })), groups), true)); } catch { throw new Fail("A IA devolveu um manual fora do formato. Tente de novo.", 502); }
+    analysis = sanitizeLayoutAnalysis(parsed, counts, stats);
   }
   const version = (brand.layout_skill_version ?? 0) + 1;
   const doc = compileLayoutSkill({ name: brand.name, isBase: brand.is_base, analysis: analysis ?? (brand.layout_analysis as LayoutAnalysis | null), refs: total, version, extra: brand.layout_notes });
@@ -1601,15 +1712,15 @@ async function adTrain(ctx: Ctx, body: Record<string, unknown>) {
   const brandId = String(body.brand_id ?? "");
   const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, ad_skill_version, ad_analysis, ad_notes").eq("id", brandId).single();
   if (!brand) throw new Fail("Pasta não encontrada.", 404);
-  const { data: assets } = await ctx.admin.from("studio_assets").select("id, tags, meta").eq("brand_id", brandId).eq("kind", "ad_ref").limit(300);
-  const total = assets?.length ?? 0;
+  const assets = await allRows<{ id: string; tags: string[] | null; meta: unknown }>((a, b) => ctx.admin.from("studio_assets").select("id, tags, meta").eq("brand_id", brandId).eq("kind", "ad_ref").order("created_at", { ascending: false }).order("id").range(a, b));
+  const total = assets.length;
   if (!total) throw new Fail("Envie anúncios de referência antes de treinar.", 400, "no_refs");
   const observed = (assets ?? []).filter((a) => a.meta);
   if (!observed.length) throw new Fail("Os anúncios ainda não foram analisados.", 400);
   let analysis = (brand.ad_analysis ?? null) as AdAnalysis | null;
   if (body.analyze !== false) {
     const { key, model } = await textKey(ctx);
-    const list = observed.map((a) => ({ obs: a.meta as AdObs, avoid: ((a.tags ?? []) as string[]).includes("evitar") }));
+    const list = sampleForManual(observed, 180).map((a) => ({ obs: a.meta as AdObs, avoid: ((a.tags ?? []) as string[]).includes("evitar") }));
     const counts: Record<string, number> = {};
     for (const a of observed) for (const t of (a.tags ?? []) as string[]) if (t !== "evitar") counts[t] = (counts[t] ?? 0) + 1;
     let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, AD_SYNTH_SYSTEM, adSynthUser(list), true)); } catch (e) { if (e instanceof Fail) throw e; throw new Fail("A IA devolveu um manual fora do formato. Tente de novo.", 502); }
@@ -1671,7 +1782,7 @@ async function adPlan(ctx: Ctx, body: Record<string, unknown>) {
   }
 
   // referências do treino: a IA VÊ anúncios reais e escolhe o que aproveitar
-  const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "ad_ref").limit(300);
+  const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "ad_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
   const { data: recentV } = await ctx.admin.from("ad_versions").select("concept").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(16);
   const usedIds = new Set((recentV ?? []).flatMap((v) => ((v.concept as { refs?: { id?: string }[] })?.refs ?? []).map((r) => r.id).filter(Boolean) as string[]));
   const cands = pickAdRefs((pool ?? []).map((a) => ({ id: a.id as string, tags: (a.tags ?? []) as string[], obs: a.meta as AdObs | null, favorite: !!a.favorite, path: (a.thumb_path ?? a.storage_path) as string })), niche, usedIds, 8);

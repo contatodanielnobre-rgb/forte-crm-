@@ -483,7 +483,7 @@ export interface AdAnalysis { summary?: string; layout?: string[]; typography?: 
 export const AD_SYNTH_SYSTEM = `Você é diretor de criação. A partir das observações de anúncios (os marcados "evitar" são exemplos ruins escolhidos pela equipe), escreve um manual curto e acionável para criar anúncios no mesmo nível dos bons e sem os defeitos dos ruins. Responda SOMENTE em JSON válido:
 { "summary": "2 a 3 frases", "layout": ["regras de composição"], "typography": ["regras de letras"], "color": ["regras de cor"], "hierarchy": ["regras de leitura e texto"], "do": ["sempre"], "dont": ["nunca"], "niches": { "<id do nicho>": ["o que aprender com os anúncios deste ramo"] } }`;
 export function adSynthUser(list: { obs: AdObs; avoid: boolean }[]) {
-  return list.map((x, i) => `#${i + 1}${x.avoid ? " [EVITAR]" : x.obs.quality <= 4 ? " [fraco]" : ""} ${JSON.stringify(x.obs)}`).join("\n").slice(0, 60000);
+  return list.map((x, i) => `#${i + 1}${x.avoid ? " [EVITAR]" : x.obs.quality <= 4 ? " [fraco]" : ""} ${JSON.stringify(x.obs)}`).join("\n").slice(0, 150_000);
 }
 export function sanitizeAdAnalysis(raw: unknown, counts: Record<string, number>): AdAnalysis {
   const r = obj(raw), ni = obj(r.niches);
