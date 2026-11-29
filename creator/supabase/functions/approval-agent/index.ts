@@ -150,7 +150,7 @@ async function analyze(admin: Db, rev: Row) {
   await step(admin, rev, "pedido", "done", rev.request);
   await step(admin, rev, "estudio", "doing", w.gen ? "Buscando o roteiro, os prompts, as fontes e as cores deste carrossel." : "Lendo os slides para entender fontes, cores e composição.");
   const { art, saved } = await studioOf(admin, w, ai);
-  const memory = art ? [art.accent && `destaque ${art.accent}`, [art.fonts.title, art.fonts.highlight, art.fonts.body].filter(Boolean).join(" + ")].filter(Boolean).join(" · ") : "";
+  const memory = art?.accent ? `cor de destaque ${art.accent}, fontes e composição identificadas` : "";
   await step(admin, rev, "estudio", "done", `${saved ? "Estúdio do carrossel aberto" : w.gen ? "Roteiro do Criador aberto e visual lido dos slides" : "Estúdio montado a partir dos slides"}${memory ? `: ${memory}` : ""}.`);
 
   await step(admin, rev, "plano", "doing", "Entendendo o pedido e decidindo o que mudar.");
