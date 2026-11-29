@@ -11,9 +11,9 @@ import { Builder } from "./builder";
 export const metadata = { title: "Nova aprovação" };
 export const dynamic = "force-dynamic";
 
-export default async function NewApprovalPage({ searchParams }: { searchParams: Promise<{ geracao?: string }> }) {
+export default async function NewApprovalPage({ searchParams }: { searchParams: Promise<{ geracao?: string; cliente?: string }> }) {
   const user = await requirePage("approvals.manage");
-  const { geracao } = await searchParams;
+  const { geracao, cliente } = await searchParams;
   const [clients, carousels] = await Promise.all([
     db.select({ id: t.clients.id, name: t.clients.name, company: t.clients.company, whatsapp: t.clients.whatsapp, phone: t.clients.phone }).from(t.clients).orderBy(asc(t.clients.name)),
     studioCarousels(geracao),
@@ -21,8 +21,8 @@ export default async function NewApprovalPage({ searchParams }: { searchParams: 
   return (
     <div data-testid="approval-builder">
       <Link href="/aprovacoes" className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg"><ArrowLeft size={14} />Aprovações</Link>
-      <PageHeader title="Nova aprovação" subtitle="Escolha os slides, diga para quem é e gere o link do cliente." />
-      <Builder clients={clients.map((c) => ({ id: c.id, name: c.company || c.name, contact: c.name, phone: c.whatsapp || c.phone || "" }))} carousels={carousels} preselect={geracao ?? null} canCreator={can(user.role, "creator.use")} />
+      <PageHeader title="Nova aprovação" subtitle="Escolha as artes ou vídeos, diga para quem é e gere o link do cliente." />
+      <Builder clients={clients.map((c) => ({ id: c.id, name: c.company || c.name, contact: c.name, phone: c.whatsapp || c.phone || "" }))} carousels={carousels} preselect={geracao ?? null} client={cliente ?? null} canCreator={can(user.role, "creator.use")} />
     </div>
   );
 }

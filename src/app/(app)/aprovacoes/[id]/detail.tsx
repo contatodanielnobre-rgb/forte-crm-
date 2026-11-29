@@ -9,10 +9,11 @@ import { STATUS_LABEL, STATUS_TONE, slideLabel, whatsappLink, type ApprovalStatu
 import { cn } from "@/lib/utils";
 import { closeApproval, deleteApproval, reopenApproval, replaceSlide } from "../api";
 import { copyText } from "../copy-link";
-import { accepted, uploadAll } from "../upload";
+import { ACCEPT, ACCEPT_HINT, accepted, uploadAll } from "../upload";
+import { Media } from "@/components/approval-media";
 
 interface A { id: string; title: string; clientName: string; clientPhone: string | null; message: string | null; status: ApprovalStatus; round: number; path: string; createdBy: string | null; createdAt: string; viewedAt: string | null; respondedAt: string | null; expiresAt: string; expired: boolean }
-interface S { id: string; carousel: number; carouselTitle: string | null; caption: string | null; position: number; width: number | null; height: number | null; decision: Decision; comment: string | null; previousComment: string | null; url: string; download: string; newer: string | null }
+interface S { id: string; carousel: number; carouselTitle: string | null; caption: string | null; position: number; kind: string; width: number | null; height: number | null; decision: Decision; comment: string | null; previousComment: string | null; url: string; download: string; newer: string | null }
 
 export function Detail({ approval: a, slides, fresh, base }: { approval: A; slides: S[]; fresh: boolean; base: string }) {
   const router = useRouter();
@@ -29,11 +30,13 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
   const pending = slides.length - ok - changes.length;
   const cars = [...new Set(slides.map((s) => s.carousel))];
   const first = a.clientName.split(" ")[0];
+  const hasVideo = slides.some((s) => s.kind === "VIDEO"), hasArt = slides.some((s) => s.kind !== "VIDEO");
+  const what = hasVideo ? (hasArt ? "Suas artes e vídeos estão prontos" : slides.length === 1 ? "Seu vídeo está pronto" : "Seus vídeos estão prontos") : "Seus carrosséis estão prontos";
 
   const send = a.round > 1
     ? `Olá, ${first}! Ajustamos o que você pediu. Confira a nova versão e aprove por aqui: ${link}`
-    : `Olá, ${first}! Aqui é da Forte Company. Seus carrosséis estão prontos para aprovação: ${link}\nÉ só passar os slides, aprovar e, se quiser mudar algo, tocar em "Não gostei".`;
-  const ready = `Olá, ${first}! Aqui estão as artes aprovadas de "${a.title}".`;
+    : `Olá, ${first}! Aqui é da Forte Company. ${what} para aprovação: ${link}\nÉ só passar os itens, aprovar e, se quiser mudar algo, tocar em "Não gostei".`;
+  const ready = `Olá, ${first}! Aqui ${hasVideo && !hasArt ? "estão os vídeos aprovados" : "está o material aprovado"} de "${a.title}".`;
   const summary = `Ajustes pedidos por ${a.clientName} em "${a.title}":\n${changes.map((s) => `• ${slideLabel(s, many)}: ${s.comment}`).join("\n")}`;
 
   const copy = async (text: string, done: string) => push((await copyText(text)) ? done : "Não consegui copiar.", "success");
@@ -47,8 +50,8 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
     finally { setBusy(null); }
   };
   const upload = async (s: S, file: File) => {
-    if (!accepted(file)) return push("Use PNG, JPG ou WEBP de até 20 MB.", "error");
-    await run(s.id, async () => { const [sent] = await uploadAll([file]); return replaceSlide(a.id, s.id, { from: "envio", ...sent }); }, "Imagem trocada.");
+    if (!accepted(file)) return push(ACCEPT_HINT, "error");
+    await run(s.id, async () => { const [sent] = await uploadAll([file]); return replaceSlide(a.id, s.id, { from: "envio", ...sent }); }, "Arquivo trocado.");
   };
   const downloadAll = () => slides.forEach((s, i) => window.setTimeout(() => { const l = document.createElement("a"); l.href = s.download; l.download = ""; l.rel = "noopener"; document.body.appendChild(l); l.click(); l.remove(); }, i * 700));
 
@@ -63,7 +66,7 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
         <div className="flex flex-wrap gap-2">
           {!open && a.status !== "ENCERRADO" && <button type="button" className="btn-primary btn-sm" onClick={() => setAsk("reopen")} data-testid="reopen"><RotateCcw size={14} />Reenviar ao cliente</button>}
           {(a.status === "ENCERRADO" || a.expired) && <button type="button" className="btn-primary btn-sm" onClick={() => setAsk("reopen")} data-testid="reopen"><RotateCcw size={14} />Reativar o link</button>}
-          <button type="button" className="btn-secondary btn-sm" onClick={downloadAll}><Download size={14} />Baixar as artes</button>
+          <button type="button" className="btn-secondary btn-sm" onClick={downloadAll}><Download size={14} />{hasVideo ? "Baixar tudo" : "Baixar as artes"}</button>
           {a.status !== "ENCERRADO" && <button type="button" className="btn-ghost btn-sm" onClick={() => setAsk("close")} data-testid="close-link"><XCircle size={14} />Encerrar link</button>}
           <button type="button" className="btn-ghost btn-sm text-red-600" onClick={() => setAsk("delete")} aria-label="Excluir" data-testid="delete"><Trash2 size={14} /></button>
         </div>
@@ -97,9 +100,9 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
         <section className="card border-brand/40 p-4 sm:p-5" data-testid="changes">
           <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-brand">O que o cliente pediu para mudar</h2><button type="button" className="btn-secondary btn-sm" onClick={() => void copy(summary, "Resumo copiado.")}><ClipboardList size={14} />Copiar resumo</button></div>
           <ul className="mt-3 divide-y divide-line">
-            {changes.map((s) => <li key={s.id} className="flex items-start gap-3 py-2.5 text-sm">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={s.url} alt="" className="h-16 w-auto rounded-lg object-cover" /><div className="min-w-0"><p className="font-medium">{slideLabel(s, many)}</p><p className="whitespace-pre-line break-words text-muted">{s.comment}</p></div></li>)}
+            {changes.map((s) => <li key={s.id} className="flex items-start gap-3 py-2.5 text-sm"><Media kind={s.kind} src={s.url} className={cn("h-16 rounded-lg object-cover", s.kind === "VIDEO" ? "w-10 shrink-0" : "w-auto")} /><div className="min-w-0"><p className="font-medium">{slideLabel(s, many)}</p><p className="whitespace-pre-line break-words text-muted">{s.comment}</p></div></li>)}
           </ul>
-          <p className="mt-2 text-xs text-muted">Corrija, troque a imagem do slide abaixo e toque em “Reenviar ao cliente”. O mesmo link mostra a versão nova.</p>
+          <p className="mt-2 text-xs text-muted">Corrija, troque o arquivo abaixo e toque em “Reenviar ao cliente”. O mesmo link mostra a versão nova.</p>
         </section>
       )}
 
@@ -107,14 +110,13 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
         const mine = slides.filter((s) => s.carousel === n);
         return (
           <section key={n} className="card p-4 sm:p-5">
-            <h2 className="font-semibold">{many ? `Carrossel ${n}` : "Carrossel"}{mine[0].carouselTitle ? ` · ${mine[0].carouselTitle}` : ""}</h2>
+            <h2 className="font-semibold">{mine.every((s) => s.kind === "VIDEO") ? (many ? `Vídeo ${n}` : "Vídeo") : many ? `Carrossel ${n}` : "Carrossel"}{mine[0].carouselTitle ? ` · ${mine[0].carouselTitle}` : ""}</h2>
             {mine[0].caption && <p className="mt-1 whitespace-pre-line text-sm text-muted line-clamp-3">{mine[0].caption}</p>}
             <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
               {mine.map((s) => (
                 <li key={s.id} className={cn("flex flex-col overflow-hidden rounded-2xl border", s.decision === "APROVADO" ? "border-emerald-500" : s.decision === "AJUSTE" ? "border-brand" : "border-line")} data-testid="detail-slide" data-decision={s.decision}>
                   <button type="button" onClick={() => setView(s)} className="relative block bg-surface-2" style={{ aspectRatio: s.width && s.height ? s.width / s.height : 0.8 }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={s.url} alt={slideLabel(s, many)} loading="lazy" className="h-full w-full object-cover" />
+                    <Media kind={s.kind} src={s.url} alt={slideLabel(s, many)} loading="lazy" className="h-full w-full object-cover" />
                     <span className="absolute left-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white">{s.position}</span>
                     {s.decision !== "PENDENTE" && <span className={cn("absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full text-white ring-2 ring-white", s.decision === "APROVADO" ? "bg-emerald-500" : "bg-brand")}>{s.decision === "APROVADO" ? <Check size={14} strokeWidth={3} /> : <PencilLine size={13} />}</span>}
                     {busy === s.id && <span className="absolute inset-0 grid place-items-center bg-black/55 text-white"><Loader2 className="animate-spin" /></span>}
@@ -123,7 +125,7 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
                     {s.decision === "AJUSTE" ? <p className="whitespace-pre-line break-words rounded-lg bg-brand/10 p-2 text-fg">{s.comment}</p> : <p className="text-muted">{s.decision === "APROVADO" ? "Aprovado" : s.previousComment ? "Versão nova, sem resposta" : "Sem resposta"}</p>}
                     {s.previousComment && s.decision !== "AJUSTE" && <p className="text-muted">Antes pediu: “{s.previousComment}”</p>}
                     <div className="mt-auto flex flex-wrap gap-1.5">
-                      <label className="btn-secondary btn-sm !h-7 !px-2 cursor-pointer"><ImageUp size={13} />Trocar<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(s, f); }} data-testid="replace" /></label>
+                      <label className="btn-secondary btn-sm !h-7 !px-2 cursor-pointer"><ImageUp size={13} />Trocar<input type="file" accept={ACCEPT} className="hidden" disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(s, f); }} data-testid="replace" /></label>
                       <a href={s.download} className="btn-ghost btn-sm !h-7 !px-2" aria-label="Baixar" title="Baixar"><Download size={13} /></a>
                       {s.newer && <button type="button" className="btn-primary btn-sm !h-7 !px-2" disabled={!!busy} onClick={() => void run(s.id, () => replaceSlide(a.id, s.id, { from: "criador", imageId: s.newer! }), "Versão nova do Criador aplicada.")}><RefreshCw size={12} />Versão nova do Criador</button>}
                     </div>
@@ -136,8 +138,7 @@ export function Detail({ approval: a, slides, fresh, base }: { approval: A; slid
       })}
 
       <Modal open={!!view} onClose={() => setView(null)} title={view ? slideLabel(view, many) : ""} size="lg">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {view && <img src={view.url} alt="" className="mx-auto max-h-[70vh] w-auto rounded-xl" />}
+        {view && <Media kind={view.kind} src={view.url} play className="mx-auto max-h-[70vh] w-auto max-w-full rounded-xl" />}
       </Modal>
       <Modal open={!!ask} onClose={() => setAsk(null)} title={ask === "delete" ? "Excluir esta aprovação?" : ask === "close" ? "Encerrar o link?" : "Mandar de volta para o cliente?"} size="sm">
         <p className="text-sm text-muted">

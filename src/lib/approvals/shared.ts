@@ -1,6 +1,15 @@
 /* Aprovação de carrosséis: tipos e textos usados no servidor e no navegador. */
 export type ApprovalStatus = "AGUARDANDO" | "APROVADO" | "AJUSTES" | "ENCERRADO";
 export type Decision = "PENDENTE" | "APROVADO" | "AJUSTE";
+/** o que foi enviado em cada item: arte (imagem) ou vídeo */
+export type MediaKind = "IMAGEM" | "VIDEO";
+export const VIDEO_EXT = ["mp4", "mov", "webm"] as const;
+export const IMAGE_EXT = ["png", "jpg", "webp"] as const;
+export const kindOfPath = (path: string): MediaKind => (/\.(mp4|mov|webm)$/i.test(path) ? "VIDEO" : "IMAGEM");
+/** como o envio aparece nas listas: só artes, só vídeos ou os dois */
+export type Material = "ARTES" | "VIDEO" | "MISTO";
+export const MATERIAL_LABEL: Record<Material, string> = { ARTES: "Artes", VIDEO: "Vídeo", MISTO: "Artes + vídeo" };
+export const materialOf = (kinds: string[]): Material => (kinds.includes("VIDEO") ? (kinds.includes("IMAGEM") ? "MISTO" : "VIDEO") : "ARTES");
 
 export const STATUS_LABEL: Record<ApprovalStatus, string> = { AGUARDANDO: "Aguardando o cliente", APROVADO: "Aprovado", AJUSTES: "Pediu ajustes", ENCERRADO: "Link encerrado" };
 export const STATUS_TONE = { AGUARDANDO: "amber", APROVADO: "green", AJUSTES: "red", ENCERRADO: "gray" } as const;
@@ -17,6 +26,7 @@ export interface PublicSlide {
   carouselTitle: string | null;
   caption: string | null;
   position: number;
+  kind: MediaKind;
   width: number | null;
   height: number | null;
   decision: Decision;

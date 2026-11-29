@@ -32,7 +32,7 @@ export default async function ApprovalDetailPage({ params, searchParams }: { par
       <Detail fresh={novo === "1"} base={publicBase()}
         approval={{ id: a.id, title: a.title, clientName: a.clientName, clientPhone: a.clientPhone, message: a.message, status: a.status as ApprovalStatus, round: a.round, path: approvalPath(a), createdBy: creator[0]?.name ?? null,
           createdAt: a.createdAt.toISOString(), viewedAt: a.viewedAt?.toISOString() ?? null, respondedAt: a.respondedAt?.toISOString() ?? null, expiresAt: a.expiresAt.toISOString(), expired: a.status === "AGUARDANDO" && a.expiresAt.getTime() < Date.now() }}
-        slides={slides.map((s) => ({ id: s.id, carousel: s.carousel, carouselTitle: s.carouselTitle, caption: s.carouselCaption, position: s.position, width: s.width, height: s.height, decision: s.decision as Decision, comment: s.comment, previousComment: s.previousComment,
+        slides={slides.map((s) => ({ id: s.id, carousel: s.carousel, carouselTitle: s.carouselTitle, caption: s.carouselCaption, position: s.position, kind: s.kind, width: s.width, height: s.height, decision: s.decision as Decision, comment: s.comment, previousComment: s.previousComment,
           url: urls.get(s.path) ?? "", download: `/api/aprovar/${a.token}/imagem/${s.id}?baixar=1`, newer: s.sourceImageId ? newer.get(s.sourceImageId) ?? null : null }))} />
     </div>
   );

@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCheck, ChevronLeft, C
 import { cn } from "@/lib/utils";
 import { COMMENT_MAX, COMMENT_MIN, slideLabel, type PublicApproval, type PublicSlide } from "@/lib/approvals/shared";
 import { Brand, Unavailable } from "./parts";
+import { Media } from "@/components/approval-media";
 
 type Screen = "welcome" | "review" | "summary" | "done";
 interface Carousel { n: number; title: string | null; caption: string | null; slides: PublicSlide[] }
@@ -60,7 +61,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
   React.useEffect(() => {
     if (screen !== "review" || !slide) return;
     setSeen((old) => (old.has(slide.id) ? old : new Set(old).add(slide.id)));
-    [car.slides[pos.s + 1], car.slides[pos.s - 1]].forEach((n) => { if (n) new Image().src = n.src; });
+    [car.slides[pos.s + 1], car.slides[pos.s - 1]].forEach((n) => { if (n && n.kind !== "VIDEO") new Image().src = n.src; });
     document.getElementById(`thumb-${slide.id}`)?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
   }, [screen, slide?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -161,8 +162,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
       {children}
       {zoom && (
         <button type="button" onClick={() => setZoom(false)} aria-label="Fechar imagem ampliada" className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-3" data-testid="apv-zoom">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={slide.src} alt="" className="apv-pop max-h-full max-w-full rounded-lg object-contain" />
+          <Media kind={slide.kind} src={slide.src} alt="" className="apv-pop max-h-full max-w-full rounded-lg object-contain" />
           <X className="absolute right-4 top-4 h-7 w-7 text-white" />
         </button>
       )}
@@ -180,15 +180,14 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
             return (
               <div key={s.id} className="apv-in absolute left-1/2 top-3 h-[200px] sm:h-[240px]" style={{ zIndex: 10 - Math.abs(Math.round(k * 2)), aspectRatio: ratio(s), animationDelay: `${i * 90}ms` }}>
                 <div className="h-full w-full overflow-hidden rounded-2xl bg-zinc-100 shadow-[0_26px_50px_-22px_rgba(0,0,0,.45)] ring-1 ring-black/5" style={{ transform: `translateX(calc(-50% + ${k * 96}px)) rotate(${k * 7}deg) translateY(${Math.abs(k) * 14}px)` }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={s.src} alt="" className="h-full w-full object-cover" />
+                  <Media kind={s.kind} src={s.src} alt="" className="h-full w-full object-cover" />
                 </div>
               </div>
             );
           })}
         </div>
         <p className="apv-in mt-5 inline-flex items-center gap-2 rounded-full bg-brand/10 px-3.5 py-1.5 text-[12.5px] font-semibold text-brand" style={{ animationDelay: "220ms" }}>
-          {data.round > 1 ? "Versão corrigida para revisar" : `${carousels.length} ${carousels.length === 1 ? "carrossel" : "carrosséis"} · ${total} slides`}
+          {data.round > 1 ? "Versão corrigida para revisar" : (data.slides.some((x) => x.kind === "VIDEO") ? `${total} ${total === 1 ? "item" : "itens"} para revisar` : `${carousels.length} ${carousels.length === 1 ? "carrossel" : "carrosséis"} · ${total} slides`)}
         </p>
         <h1 className="apv-in mt-3 text-[28px] font-semibold leading-tight tracking-tight sm:text-[36px]" style={{ animationDelay: "280ms" }}>Olá, {data.clientName}!<br />Vamos aprovar o seu {word === "carrossel" ? "carrossel" : "conteúdo"}?</h1>
         {data.message && <p className="apv-in mt-4 w-full whitespace-pre-line rounded-2xl border border-dashed border-brand/40 bg-brand/[.04] p-4 text-left text-[14.5px] leading-relaxed text-zinc-700" style={{ animationDelay: "330ms" }} data-testid="apv-message">{data.message}</p>}
@@ -220,8 +219,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
             <ul className="mt-3 space-y-3">
               {changes.map((s) => (
                 <li key={s.id} className="flex items-start gap-4 rounded-2xl border border-zinc-200 p-3" data-testid="apv-done-change">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={s.src} alt="" className="w-16 shrink-0 rounded-lg bg-zinc-100 object-cover" style={{ aspectRatio: ratio(s) }} />
+                  <Media kind={s.kind} src={s.src} alt="" className="w-16 shrink-0 rounded-lg bg-zinc-100 object-cover" style={{ aspectRatio: ratio(s) }} />
                   <div className="min-w-0"><p className="text-[13.5px] font-semibold">{slideLabel(s, many)}</p><p className="mt-1 whitespace-pre-line break-words text-[14px] leading-relaxed text-zinc-600">{s.comment}</p></div>
                 </li>
               ))}
@@ -249,8 +247,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
               {c.slides.map((s, si) => (
                 <li key={s.id} className="shrink-0">
                   <button type="button" onClick={() => { go(ci, si, 1); setScreen("review"); window.scrollTo({ top: 0 }); }} className="relative block w-[78px] overflow-hidden rounded-xl bg-zinc-100 ring-1 ring-black/10 transition hover:ring-2 hover:ring-brand sm:w-[92px]" style={{ aspectRatio: ratio(s) }} aria-label={`Rever ${slideLabel(s, many)}`} data-testid="apv-sum-slide">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={s.src} alt="" loading="lazy" className="h-full w-full object-cover" />
+                    <Media kind={s.kind} src={s.src} alt="" loading="lazy" className="h-full w-full object-cover" />
                     <Mark s={s} />
                   </button>
                 </li>
@@ -294,14 +291,13 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
         {/* o slide */}
         <section className="min-w-0">
           <div className="relative flex select-none items-center justify-center px-4 sm:px-14" style={{ touchAction: "pan-y" }}
-            onPointerDown={(e) => { swipe.current = e.clientX; }} onPointerCancel={() => { swipe.current = null; }}
-            onPointerUp={(e) => { if (swipe.current === null) return; const d = e.clientX - swipe.current; swipe.current = null; if (Math.abs(d) > 45) step(d < 0 ? 1 : -1); else if ((e.target as HTMLElement).closest("[data-slide]")) setZoom(true); }}>
-            <figure key={slide.id} data-slide data-testid="apv-slide" data-decision={slide.decision} className={cn("relative cursor-zoom-in overflow-hidden rounded-[22px] bg-zinc-100 shadow-[0_34px_70px_-34px_rgba(0,0,0,.5)] ring-1 ring-black/5", pos.dir >= 0 ? "apv-next" : "apv-prev")}
+            onPointerDown={(e) => { swipe.current = (e.target as HTMLElement).tagName === "VIDEO" ? null : e.clientX; }} onPointerCancel={() => { swipe.current = null; }}
+            onPointerUp={(e) => { if (swipe.current === null) return; const d = e.clientX - swipe.current; swipe.current = null; if (Math.abs(d) > 45) step(d < 0 ? 1 : -1); else if (slide.kind !== "VIDEO" && (e.target as HTMLElement).closest("[data-slide]")) setZoom(true); }}>
+            <figure key={slide.id} data-slide data-testid="apv-slide" data-decision={slide.decision} data-kind={slide.kind} className={cn("relative overflow-hidden rounded-[22px] bg-zinc-100 shadow-[0_34px_70px_-34px_rgba(0,0,0,.5)] ring-1 ring-black/5", pos.dir >= 0 ? "apv-next" : "apv-prev", slide.kind !== "VIDEO" && "cursor-zoom-in")}
               style={{ aspectRatio: ratio(slide), width: `min(100%, calc((100dvh - var(--apv-off)) * ${ratio(slide)}), 640px)`, minWidth: "min(100%, 240px)" }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={slide.src} alt={`${slideLabel(slide, many)}${car.title ? ` de ${car.title}` : ""}`} draggable={false} className="h-full w-full object-contain" />
+              <Media kind={slide.kind} src={slide.src} play alt={`${slideLabel(slide, many)}${car.title ? ` de ${car.title}` : ""}`} draggable={false} className="h-full w-full object-contain" />
               <figcaption className="absolute left-3 top-3 rounded-full bg-black/75 px-3 py-1 text-[12.5px] font-semibold tabular-nums text-white" data-testid="apv-counter">{slide.position} / {car.slides.length}</figcaption>
-              <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white"><Maximize2 className="h-4 w-4" /></span>
+              {slide.kind !== "VIDEO" && <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white"><Maximize2 className="h-4 w-4" /></span>}
               {slide.decision !== "PENDENTE" && (
                 <span key={slide.decision} className={cn("apv-pop absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full py-1.5 pl-2.5 pr-3.5 text-[13px] font-bold text-white shadow-lg", slide.decision === "APROVADO" ? "bg-emerald-500" : "bg-brand")} data-testid="apv-stamp">
                   {slide.decision === "APROVADO" ? <Check className="h-4 w-4" strokeWidth={3} /> : <PencilLine className="h-4 w-4" />}{slide.decision === "APROVADO" ? "Aprovado" : "Ajuste pedido"}
@@ -316,8 +312,7 @@ export function Review({ token, initial, staff }: { token: string; initial: Publ
               <li key={s.id} className="shrink-0">
                 <button id={`thumb-${s.id}`} type="button" onClick={() => go(pos.c, i, i > pos.s ? 1 : -1)} aria-label={`Ir para o slide ${s.position}`} aria-current={i === pos.s} data-testid="apv-thumb" data-seen={seen.has(s.id)}
                   className={cn("relative block h-16 overflow-hidden rounded-lg bg-zinc-100 transition", i === pos.s ? "ring-[2.5px] ring-brand ring-offset-2" : "ring-1 ring-black/10", !seen.has(s.id) && i !== pos.s && "opacity-45")} style={{ aspectRatio: ratio(s) }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={s.src} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+                  <Media kind={s.kind} src={s.src} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
                   <Mark s={s} />
                 </button>
               </li>

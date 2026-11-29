@@ -9,24 +9,26 @@ import { CAPTION_MAX, MAX_CAROUSELS, MAX_SLIDES } from "@/lib/approvals/shared";
 import type { StudioCarousel } from "@/lib/approvals/studio";
 import { cn } from "@/lib/utils";
 import { createApproval } from "../api";
-import { accepted, uploadAll } from "../upload";
+import { ACCEPT, ACCEPT_HINT, accepted, isVideo, uploadAll } from "../upload";
+import { Media } from "@/components/approval-media";
 
 interface Client { id: string; name: string; contact: string; phone: string }
-interface Pick { key: string; url: string; imageId?: string; file?: File; order: number }
+interface Pick { key: string; url: string; imageId?: string; file?: File; order: number; kind: "IMAGEM" | "VIDEO" }
 interface Group { key: string; title: string; caption: string; slides: Pick[] }
 
-const fromStudio = (c: StudioCarousel): Group => ({ key: c.id, title: c.title, caption: c.caption, slides: c.slides.map((s) => ({ key: s.imageId, url: s.url, imageId: s.imageId, order: s.index })) });
+const fromStudio = (c: StudioCarousel): Group => ({ key: c.id, title: c.title, caption: c.caption, slides: c.slides.map((s) => ({ key: s.imageId, url: s.url, imageId: s.imageId, order: s.index, kind: "IMAGEM" as const })) });
 const natural = (a: string, b: string) => a.localeCompare(b, "pt-BR", { numeric: true, sensitivity: "base" });
 
-export function Builder({ clients, carousels, preselect, canCreator }: { clients: Client[]; carousels: StudioCarousel[]; preselect: string | null; canCreator: boolean }) {
+export function Builder({ clients, carousels, preselect, client, canCreator }: { clients: Client[]; carousels: StudioCarousel[]; preselect: string | null; client: string | null; canCreator: boolean }) {
   const router = useRouter();
   const { push } = useToast();
   const wanted = carousels.find((c) => c.id === preselect);
   const [groups, setGroups] = React.useState<Group[]>(() => (wanted ? [fromStudio(wanted)] : []));
   const [tab, setTab] = React.useState<"criador" | "computador">(carousels.length ? "criador" : "computador");
-  const [clientId, setClientId] = React.useState("");
-  const [clientName, setClientName] = React.useState("");
-  const [phone, setPhone] = React.useState("");
+  const start = clients.find((c) => c.id === client);
+  const [clientId, setClientId] = React.useState(start?.id ?? "");
+  const [clientName, setClientName] = React.useState(start?.name ?? "");
+  const [phone, setPhone] = React.useState(start?.phone ?? "");
   const [title, setTitle] = React.useState(wanted?.title ?? "");
   const touched = React.useRef(false);
   const [message, setMessage] = React.useState("");
@@ -59,22 +61,25 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
     return g ? list.map((x) => (x.key === c.id ? { ...x, slides: fromStudio(c).slides } : x)) : [...list, fromStudio(c)];
   });
 
-  /** cada seleção de arquivos vira um carrossel; numa pasta, cada subpasta vira um */
+  /** cada seleção de imagens vira um carrossel (numa pasta, cada subpasta vira um); cada vídeo vira um item próprio */
   const addFiles = (files: File[]) => {
     const good = files.filter(accepted);
-    if (good.length < files.filter((f) => f.type.startsWith("image/")).length) push("Alguns arquivos ficaram de fora: use PNG, JPG ou WEBP de até 20 MB.", "error");
+    if (good.length < files.filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/")).length) push(`Alguns arquivos ficaram de fora. ${ACCEPT_HINT}`, "error");
     if (!good.length) return;
+    const pick = (file: File, i: number): Pick => { const url = URL.createObjectURL(file); urls.current.push(url); return { key: crypto.randomUUID(), url, file, order: i, kind: isVideo(file) ? "VIDEO" : "IMAGEM" }; };
+    const videos: Group[] = good.filter(isVideo).sort((a, b) => natural(a.name, b.name))
+      .map((f) => ({ key: crypto.randomUUID(), title: f.name.replace(/\.[^.]+$/, ""), caption: "", slides: [pick(f, 0)] }));
     const byFolder = new Map<string, File[]>();
-    for (const f of good) {
+    for (const f of good.filter((x) => !isVideo(x))) {
       const parts = (f.webkitRelativePath || "").split("/");
       const folder = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
       byFolder.set(folder, [...(byFolder.get(folder) ?? []), f]);
     }
     const made: Group[] = [...byFolder.entries()].sort((a, b) => natural(a[0], b[0])).map(([folder, list]) => ({
       key: crypto.randomUUID(), title: folder.split("/").pop() || "", caption: "",
-      slides: list.sort((a, b) => natural(a.name, b.name)).map((file, i) => { const url = URL.createObjectURL(file); urls.current.push(url); return { key: crypto.randomUUID(), url, file, order: i }; }),
+      slides: list.sort((a, b) => natural(a.name, b.name)).map(pick),
     }));
-    setGroups((g) => [...g, ...made]);
+    setGroups((g) => [...g, ...made, ...videos]);
   };
 
   const edit = (key: string, over: Partial<Group>) => setGroups((list) => list.map((g) => (g.key === key ? { ...g, ...over } : g)));
@@ -82,14 +87,14 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
   const shift = (key: string, i: number, d: number) => setGroups((list) => list.map((g) => { if (g.key !== key) return g; const j = i + d; if (j < 0 || j >= g.slides.length) return g; const a = [...g.slides]; [a[i], a[j]] = [a[j], a[i]]; return { ...g, slides: a }; }));
   const drop = (key: string, slide: string) => setGroups((list) => list.map((g) => (g.key === key ? { ...g, slides: g.slides.filter((s) => s.key !== slide) } : g)).filter((g) => g.slides.length));
 
-  const problem = !total ? "Escolha pelo menos um slide." : groups.length > MAX_CAROUSELS ? `No máximo ${MAX_CAROUSELS} carrosséis por link.` : total > MAX_SLIDES ? `No máximo ${MAX_SLIDES} slides por link.` : clientName.trim().length < 2 ? "Informe o nome do cliente." : title.trim().length < 2 ? "Dê um título ao envio." : "";
+  const problem = !total ? "Escolha pelo menos uma arte ou vídeo." : groups.length > MAX_CAROUSELS ? `No máximo ${MAX_CAROUSELS} carrosséis por link.` : total > MAX_SLIDES ? `No máximo ${MAX_SLIDES} slides por link.` : clientName.trim().length < 2 ? "Informe o nome do cliente." : title.trim().length < 2 ? "Dê um título ao envio." : "";
 
   const submit = async () => {
     if (problem || sending) { if (problem) push(problem, "error"); return; }
     try {
       const files = groups.flatMap((g) => g.slides.filter((s) => s.file).map((s) => s.file!));
-      setSending(files.length ? `Enviando imagens 0 de ${files.length}…` : "Gerando o link…");
-      const sent = files.length ? await uploadAll(files, (n) => setSending(`Enviando imagens ${n} de ${files.length}…`)) : [];
+      setSending(files.length ? `Enviando arquivos 0 de ${files.length}…` : "Gerando o link…");
+      const sent = files.length ? await uploadAll(files, (n) => setSending(`Enviando arquivos ${n} de ${files.length}…`)) : [];
       const bySlide = new Map(groups.flatMap((g) => g.slides.filter((s) => s.file)).map((s, i) => [s.key, sent[i]]));
       setSending("Gerando o link…");
       const r = await createApproval({
@@ -106,7 +111,7 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
       <div className="min-w-0 space-y-4">
         <section className="card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">1. Escolha os slides</h2>
+            <h2 className="font-semibold">1. Escolha as artes ou vídeos</h2>
             <div className="flex rounded-xl bg-surface-2 p-1 text-sm">
               {([["criador", "Do Criador", Wand2], ["computador", "Do computador", ImagePlus]] as const).map(([k, label, Icon]) => (
                 <button key={k} type="button" onClick={() => setTab(k)} className={cn("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition", tab === k ? "bg-surface font-medium shadow-sm" : "text-muted")} data-testid={`source-${k}`}><Icon size={14} />{label}</button>
@@ -118,10 +123,10 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
             <div className={cn("mt-4 rounded-2xl border-2 border-dashed p-8 text-center transition", over ? "border-brand bg-brand/5" : "border-line")}
               onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); addFiles([...e.dataTransfer.files]); }}>
               <ImagePlus className="mx-auto text-brand" size={30} />
-              <p className="mt-2 font-medium">Arraste os slides de um carrossel aqui</p>
-              <p className="mt-1 text-sm text-muted">Eles entram na ordem do nome do arquivo (01, 02, 03…). Cada envio vira um carrossel.</p>
+              <p className="mt-2 font-medium">Arraste aqui as artes de um carrossel ou os vídeos</p>
+              <p className="mt-1 text-sm text-muted">As artes entram na ordem do nome do arquivo (01, 02, 03…) e cada envio vira um carrossel. Cada vídeo (MP4, MOV ou WEBM, até 100 MB) vira um item próprio.</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <label className="btn-primary btn-sm cursor-pointer"><ImagePlus size={14} />Escolher imagens<input type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" data-testid="files" onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} /></label>
+                <label className="btn-primary btn-sm cursor-pointer"><ImagePlus size={14} />Escolher artes ou vídeos<input type="file" accept={ACCEPT} multiple className="hidden" data-testid="files" onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} /></label>
                 <label className="btn-secondary btn-sm cursor-pointer"><FolderUp size={14} />Pasta com vários carrosséis<input type="file" multiple className="hidden" data-testid="folder" {...({ webkitdirectory: "" } as object)} onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} /></label>
               </div>
             </div>
@@ -167,7 +172,7 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
                 <li key={g.key} className="rounded-2xl border border-line p-3" data-testid="group">
                   <div className="flex items-center gap-2">
                     <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand text-sm font-semibold text-white">{gi + 1}</span>
-                    <input value={g.title} onChange={(e) => edit(g.key, { title: e.target.value })} maxLength={140} placeholder="Nome do carrossel (opcional)" className="input" data-testid="group-title" />
+                    <input value={g.title} onChange={(e) => edit(g.key, { title: e.target.value })} maxLength={140} placeholder={g.slides[0]?.kind === "VIDEO" ? "Nome do vídeo (opcional)" : "Nome do carrossel (opcional)"} className="input" data-testid="group-title" />
                     <button type="button" className="btn-ghost btn-icon shrink-0" onClick={() => move(gi, -1)} disabled={!gi} aria-label="Subir carrossel"><ArrowUp size={15} /></button>
                     <button type="button" className="btn-ghost btn-icon shrink-0" onClick={() => move(gi, 1)} disabled={gi === groups.length - 1} aria-label="Descer carrossel"><ArrowDown size={15} /></button>
                     <button type="button" className="btn-ghost btn-icon shrink-0 text-red-600" onClick={() => setGroups((l) => l.filter((x) => x.key !== g.key))} aria-label="Tirar carrossel"><Trash2 size={15} /></button>
@@ -175,8 +180,7 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
                   <ul className="mt-3 flex gap-2 overflow-x-auto pb-1">
                     {g.slides.map((s, i) => (
                       <li key={s.key} className="group relative shrink-0" data-testid="group-slide">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={s.url} alt="" className="h-24 w-auto min-w-[60px] rounded-lg bg-surface-2 object-cover ring-1 ring-line" />
+                        <Media kind={s.kind} src={s.url} className={cn("h-24 rounded-lg bg-surface-2 object-cover ring-1 ring-line", s.kind === "VIDEO" ? "w-[54px]" : "w-auto min-w-[60px]")} />
                         <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1.5 text-[10px] font-medium text-white">{i + 1}</span>
                         <button type="button" onClick={() => drop(g.key, s.key)} aria-label="Tirar slide" className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full bg-black/80 text-white"><X size={12} /></button>
                         {!s.imageId && <span className="absolute inset-x-1 bottom-1 flex justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
@@ -186,7 +190,7 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
                       </li>
                     ))}
                   </ul>
-                  <textarea value={g.caption} onChange={(e) => edit(g.key, { caption: e.target.value })} maxLength={CAPTION_MAX} placeholder="Legenda do post (opcional): o cliente vê junto do carrossel" className="input mt-2 !min-h-[60px]" data-testid="group-caption" />
+                  <textarea value={g.caption} onChange={(e) => edit(g.key, { caption: e.target.value })} maxLength={CAPTION_MAX} placeholder="Legenda do post (opcional): o cliente vê junto do material" className="input mt-2 !min-h-[60px]" data-testid="group-caption" />
                 </li>
               ))}
             </ul>
@@ -209,7 +213,7 @@ export function Builder({ clients, carousels, preselect, canCreator }: { clients
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface px-4 py-3 lg:left-[260px]">
         <div className="mx-auto flex max-w-[1600px] items-center gap-3">
-          <div className="min-w-0 flex-1"><p className="text-sm font-semibold" data-testid="selected">{groups.length} {groups.length === 1 ? "carrossel" : "carrosséis"} · {total} {total === 1 ? "slide" : "slides"}</p><p className="truncate text-xs text-muted">{sending ?? (problem || "Tudo pronto para gerar o link.")}</p></div>
+          <div className="min-w-0 flex-1"><p className="text-sm font-semibold" data-testid="selected">{groups.length} {groups.length === 1 ? "post" : "posts"} · {total} {total === 1 ? "item" : "itens"}</p><p className="truncate text-xs text-muted">{sending ?? (problem || "Tudo pronto para gerar o link.")}</p></div>
           <button type="button" onClick={() => void submit()} disabled={!!problem || !!sending} className="btn-primary h-11 px-6" data-testid="generate">{sending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}Gerar link</button>
         </div>
       </div>

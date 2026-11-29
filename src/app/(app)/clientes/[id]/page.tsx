@@ -18,19 +18,20 @@ import { TabMeetings } from "./tab-meetings";
 import { TabTasks } from "./tab-tasks";
 import { TabReports } from "./tab-reports";
 import { TabHistory } from "./tab-history";
+import { TabApprovals } from "./tab-approvals";
 
 export const dynamic = "force-dynamic";
-const TABS = [["visao", "Visão geral"], ["contrato", "Contrato"], ["financeiro", "Financeiro"], ["formulario", "Formulário"], ["onboarding", "Onboarding"], ["reunioes", "Reuniões"], ["tarefas", "Tarefas"], ["relatorios", "Relatórios"], ["historico", "Histórico"]] as const;
+const TABS = [["visao", "Visão geral"], ["contrato", "Contrato"], ["financeiro", "Financeiro"], ["formulario", "Formulário"], ["onboarding", "Onboarding"], ["reunioes", "Reuniões"], ["tarefas", "Tarefas"], ["relatorios", "Relatórios"], ["aprovacoes", "Aprovações"], ["historico", "Histórico"]] as const;
 const STATUS: Record<string, { label: string; tone: "blue" | "green" | "amber" | "gray" }> = { ONBOARDING: { label: "Onboarding", tone: "blue" }, ATIVO: { label: "Ativo", tone: "green" }, PAUSADO: { label: "Pausado", tone: "amber" }, ENCERRADO: { label: "Encerrado", tone: "gray" } };
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) { const { id } = await params; const { db, t } = await import("@/db"); const { eq } = await import("drizzle-orm"); const c = await db.query.clients.findFirst({ where: eq(t.clients.id, id), columns: { name: true } }); return { title: c?.name ?? "Cliente" }; }
 
-export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aba?: string; etapa?: string }> }) {
-  const { id } = await params; const { aba = "visao", etapa } = await searchParams;
+export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aba?: string; etapa?: string; tipo?: string }> }) {
+  const { id } = await params; const { aba = "visao", etapa, tipo } = await searchParams;
   const b = await loadClient(id);
   const { client: c, user } = b;
-  const canManage = can(user.role, "clients.manage"); const canFinance = can(user.role, "finance.view");
-  const tabs = TABS.filter(([k]) => k !== "financeiro" || canFinance);
+  const canManage = can(user.role, "clients.manage"); const canFinance = can(user.role, "finance.view"); const canApprovals = can(user.role, "approvals.manage");
+  const tabs = TABS.filter(([k]) => (k !== "financeiro" || canFinance) && (k !== "aprovacoes" || canApprovals));
   const base = `/clientes/${c.id}?aba=`;
 
   return (
@@ -83,6 +84,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
       {aba === "reunioes" && <TabMeetings b={b} />}
       {aba === "tarefas" && <TabTasks b={b} />}
       {aba === "relatorios" && <TabReports b={b} />}
+      {aba === "aprovacoes" && canApprovals && <TabApprovals clientId={c.id} tipo={tipo ?? ""} />}
       {aba === "historico" && <TabHistory b={b} />}
     </div>
   );

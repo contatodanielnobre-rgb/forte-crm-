@@ -8,8 +8,8 @@ import type { SessionUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { createId } from "@/lib/id";
 import { removeNotices, slidesOf } from "@/lib/approvals/core";
-import { CAPTION_MAX, MAX_CAROUSELS, MAX_SLIDES, slugify } from "@/lib/approvals/shared";
-import { copyFromStudio, removeFiles, signedUrls, signUpload } from "@/lib/approvals/storage";
+import { CAPTION_MAX, IMAGE_EXT, MAX_CAROUSELS, MAX_SLIDES, VIDEO_EXT, kindOfPath, slugify } from "@/lib/approvals/shared";
+import { allowVideos, copyFromStudio, removeFiles, signedUrls, signUpload } from "@/lib/approvals/storage";
 import { studioFiles } from "@/lib/approvals/studio";
 
 export type Result<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -20,7 +20,7 @@ const fail = (e: unknown, fallback: string): { ok: false; error: string } => {
 class UserError extends Error {}
 
 const DAY = 86_400_000;
-const UPLOAD_RE = /^envios\/[a-z0-9]{24}\.(png|jpg|webp)$/;
+const UPLOAD_RE = /^envios\/[a-z0-9]{24}\.(png|jpg|webp|mp4|mov|webm)$/;
 const Source = z.discriminatedUnion("from", [
   z.object({ from: z.literal("criador"), imageId: z.uuid() }),
   z.object({ from: z.literal("envio"), path: z.string().regex(UPLOAD_RE), width: z.number().int().positive().max(30000), height: z.number().int().positive().max(30000) }),
@@ -41,9 +41,10 @@ type SlideSource = z.infer<typeof Source>;
 
 /** endereços para o navegador enviar as imagens direto ao armazenamento */
 export async function requestUploads(types: unknown): Promise<Result<{ files: { path: string; url: string }[] }>> {
-  const list = z.array(z.enum(["png", "jpg", "webp"])).min(1).max(MAX_SLIDES).safeParse(types);
-  if (!list.success) return { ok: false, error: "Envie apenas PNG, JPG ou WEBP." };
+  const list = z.array(z.enum([...IMAGE_EXT, ...VIDEO_EXT])).min(1).max(MAX_SLIDES).safeParse(types);
+  if (!list.success) return { ok: false, error: "Envie imagens PNG, JPG ou WEBP, ou vídeos MP4, MOV ou WEBM." };
   try {
+    if (list.data.some((e) => (VIDEO_EXT as readonly string[]).includes(e))) await allowVideos();
     const files: { path: string; url: string }[] = [];
     for (let i = 0; i < list.data.length; i += 8) {
       files.push(...(await Promise.all(list.data.slice(i, i + 8).map(async (ext) => { const path = `envios/${createId(24)}.${ext}`; return { path, url: await signUpload(path) }; }))));
@@ -57,21 +58,21 @@ async function placeFiles(approvalId: string, items: { id: string; source: Slide
   const fromStudio = await studioFiles(items.flatMap((i) => (i.source.from === "criador" ? [i.source.imageId] : [])));
   const uploads = items.flatMap((i) => (i.source.from === "envio" ? [i.source.path] : []));
   const present = await signedUrls(uploads, 60);
-  if (uploads.some((p) => !present.has(p))) throw new UserError("Uma das imagens não chegou inteira. Envie de novo.");
-  const placed = new Map<string, { path: string; width: number | null; height: number | null; sourceImageId: string | null }>();
+  if (uploads.some((p) => !present.has(p))) throw new UserError("Um dos arquivos não chegou inteiro. Envie de novo.");
+  const placed = new Map<string, { path: string; kind: "IMAGEM" | "VIDEO"; width: number | null; height: number | null; sourceImageId: string | null }>();
   const copied: string[] = [];
   try {
     for (let i = 0; i < items.length; i += 5) {
       // espera o grupo inteiro antes de reclamar, para não deixar cópia pela metade para trás
       const done = await Promise.allSettled(items.slice(i, i + 5).map(async ({ id, source }) => {
-        if (source.from === "envio") { placed.set(id, { path: source.path, width: source.width, height: source.height, sourceImageId: null }); return; }
+        if (source.from === "envio") { placed.set(id, { path: source.path, kind: kindOfPath(source.path), width: source.width, height: source.height, sourceImageId: null }); return; }
         const file = fromStudio.get(source.imageId);
         if (!file) throw new UserError("Um dos slides escolhidos não está mais no Criador. Atualize a página.");
         const ext = /\.(png|jpe?g|webp)$/i.exec(file.path)?.[1].toLowerCase() ?? "png";
         const path = `${approvalId}/${id}-${createId(6)}.${ext}`;
         await copyFromStudio(file.path, path);
         copied.push(path);
-        placed.set(id, { path, width: file.width, height: file.height, sourceImageId: source.imageId });
+        placed.set(id, { path, kind: "IMAGEM", width: file.width, height: file.height, sourceImageId: source.imageId });
       }));
       const broken = done.find((d) => d.status === "rejected");
       if (broken) throw broken.reason;
@@ -100,7 +101,7 @@ export async function createApproval(user: SessionUser, input: unknown): Promise
         await tx.insert(t.approvalSlides).values(rows.map((r) => ({ id: r.id, approvalId: id, carousel: r.carousel, carouselTitle: r.title, carouselCaption: r.caption, position: r.position, ...placed.get(r.id)! })));
       });
     } catch (e) { await removeFiles([...placed.values()].map((f) => f.path)); throw e; }
-    await audit(user.id, "create", "approval", id, `Aprovação "${d.title}" criada para ${d.clientName} (${total} slides)`);
+    await audit(user.id, "create", "approval", id, `Aprovação "${d.title}" criada para ${d.clientName} (${total} ${total === 1 ? "item" : "itens"})`);
     revalidatePath("/aprovacoes");
     return { ok: true, id };
   } catch (e) { return fail(e, "Não consegui gerar o link. Tente de novo."); }

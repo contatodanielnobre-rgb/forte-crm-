@@ -359,7 +359,7 @@ export const approvals = pgTable("approvals", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [index("approvals_status_idx").on(t.status, t.createdAt)]);
+}, (t) => [index("approvals_status_idx").on(t.status, t.createdAt), index("approvals_client_idx").on(t.clientId, t.createdAt)]);
 
 /** Cada slide enviado. decision: PENDENTE | APROVADO | AJUSTE */
 export const approvalSlides = pgTable("approval_slides", {
@@ -372,6 +372,8 @@ export const approvalSlides = pgTable("approval_slides", {
   position: integer("position").notNull(),
   /** arquivo na gaveta privada "aprovacoes" (cópia: não muda se o criador gerar outra versão) */
   path: text("path").notNull(),
+  /** IMAGEM (arte) | VIDEO */
+  kind: text("kind").notNull().default("IMAGEM"),
   width: integer("width"),
   height: integer("height"),
   sourceImageId: text("source_image_id"),

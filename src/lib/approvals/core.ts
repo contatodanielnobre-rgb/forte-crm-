@@ -31,10 +31,10 @@ export function publicView(a: Approval, slides: Slide[]): PublicApproval {
   return {
     title: a.title, clientName: a.clientName, message: a.message, status: a.status as ApprovalStatus, round: a.round, expired: isExpired(a),
     slides: slides.map((s) => ({
-      id: s.id, carousel: s.carousel, carouselTitle: s.carouselTitle, caption: s.carouselCaption, position: s.position, width: s.width, height: s.height,
+      id: s.id, carousel: s.carousel, carouselTitle: s.carouselTitle, caption: s.carouselCaption, position: s.position, kind: s.kind === "VIDEO" ? "VIDEO" : "IMAGEM", width: s.width, height: s.height,
       decision: s.decision as Decision, comment: s.comment, previousComment: s.previousComment,
       // o ?v muda quando a imagem é trocada, para o navegador não mostrar a antiga
-      src: `/api/aprovar/${a.token}/imagem/${s.id}?v=${s.path.slice(-14, -4)}`,
+      src: `/api/aprovar/${a.token}/imagem/${s.id}?v=${s.path.replace(/\.\w+$/, "").slice(-10)}`,
     })),
   };
 }
