@@ -24,6 +24,7 @@
 // Provedores: openai, google (Nano Banana / Imagen), fal, ideogram, stability, recraft e custom (compatível com OpenAI).
 // As chaves vêm de studio_provider_keys (nunca passam pelo navegador).
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { companyFonts } from "../_shared/ad-fonts.ts";
 import { BRANDING_OBSERVE_SYSTEM, BRANDING_SYNTH_SYSTEM, brandingObservePrompt, brandingSynthUser, compileBrandingSkill, pickBrandingRefs, sanitizeBrandingAnalysis, sanitizeBrandingObs, type BrandingObs } from "../_shared/branding-train.ts";
 import { TRAIN_AGENT_SYSTEM, TRAIN_VISION_PROMPT, TRAIN_VISION_SYSTEM, enhanceSystem, ideateSystem, ideateUser, planSystem, trainAgentUser, buildPrompt, buildEditPrompt, brandBuilderSystem, brandBuilderUser, sanitizeSlides, READ_TEXT_PROMPT, READ_TEXT_SYSTEM, STYLE_VISION_SYSTEM, styleVisionPrompt, type AgentNotes, type VisualStyle } from "../_shared/prompts.ts";
 import { fetchSite } from "../_shared/site.ts";
@@ -40,7 +41,7 @@ import { THUMB_CATEGORIES, THUMB_OBSERVE_SYSTEM, THUMB_SYNTH_SYSTEM, buildThumbP
 import { FONT_ANALYZE_SYSTEM, computeFontProfile, fontAnalyzePrompt, sanitizeFontMatch, type Cand, type FontMatch, type FontProfile } from "../_shared/fonts.ts";
 import { buildPhotoMockupPrompt, LOGO_INSPECT_PROMPT, LOGO_INSPECT_SYSTEM, LOGO_TRAIN_PROMPT, LOGO_TRAIN_SYSTEM, brandingPlanSystem, brandingPlanUser, buildLogoPrompt, buildLogoRefinePrompt, buildMockupPrompt, compileLogoSkill, defaultScenes, logoIdeateSystem, logoIdeateUser, sanitizeConcepts, sanitizeForm, sanitizeInspect, sanitizeLogoAnalysis, sanitizeScenes, type LogoAnalysis, type LogoAttach } from "../_shared/logo.ts";
 
-import { AD_OBSERVE_SYSTEM, AD_SYNTH_SYSTEM, adLearned, adObservePrompt, adPlanSystem, adPlanUser, adScoreSystem, adScoreUser, adSynthUser, buildAdAdaptPrompt, buildAdPrompt, buildAdRefinePrompt, adFonts, sanitizeAdjust, clientRefLabel, buildAdUpscalePrompt, compileAdSkill, nicheOfAd, pickAdRefs, pickModelImages, planPhotos, sanitizeAdAnalysis, sanitizeAdConcepts, sanitizeAdForm, sanitizeAdInputs, sanitizeAdObs, sanitizeScore, type AdAnalysis, type AdAttach, type AdConcept, type AdInput, type AdObs } from "../_shared/ad.ts";
+import { AD_OBSERVE_SYSTEM, AD_SYNTH_SYSTEM, adLearned, adObservePrompt, adPlanSystem, adPlanUser, adScoreSystem, adScoreUser, adSynthUser, buildAdAdaptPrompt, buildAdPrompt, buildAdRefinePrompt, adFonts, mentionsRival, rivalNumbers, sanitizeAdjust, clientRefLabel, buildAdUpscalePrompt, compileAdSkill, nicheOfAd, pickAdRefs, pickModelImages, planPhotos, sanitizeAdAnalysis, sanitizeAdConcepts, sanitizeAdForm, sanitizeAdInputs, sanitizeAdObs, sanitizeScore, type AdAnalysis, type AdAttach, type AdConcept, type AdInput, type AdObs } from "../_shared/ad.ts";
 import { IMPROVE_TOOLS, improveContext, improveSystem, siteSummary, webResearch } from "../_shared/improve.ts";
 import { AD_SKILL } from "../_shared/ad-skill.ts";
 import { SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef } from "../_shared/studio.ts";
@@ -1415,10 +1416,13 @@ async function thumbTrain(ctx: Ctx, body: Record<string, unknown>) {
   return { ok: true, analysis, version, refs: total, observed: observed.length, doc };
 }
 
+/** o padrão aprendido do cérebro e, somado a ele, o que a empresa ensinou */
+const withCompany = (brain: string, mine: string) => [brain, mine ? `SOMADO A ISSO, O JEITO DESTA EMPRESA (aprendido com os exemplos dela). Mantenha o acabamento e o realismo do padrão acima; onde o estilo for diferente, vale o da empresa:\n${mine}` : ""].filter(Boolean).join("\n\n");
+
 async function thumbProjectCtx(ctx: Ctx, projectId: string) {
   const { data: project } = await ctx.asCaller.from("thumb_projects").select("*").eq("id", projectId).single();
   if (!project) throw new Fail("Projeto de thumbnail não encontrado ou sem permissão.", 404);
-  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, thumb_skill_doc, thumb_analysis").eq("id", project.brand_id).single();
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, thumb_skill_doc, thumb_analysis, fonts, font_prefs").eq("id", project.brand_id).single();
   const { data: base } = await ctx.admin.from("studio_brands").select("id, thumb_skill_doc, thumb_analysis").eq("is_base", true).maybeSingle();
   return { project, brand: brand!, base };
 }
@@ -1429,6 +1433,9 @@ async function thumbIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const s = await settings(ctx);
   const { project, brand, base } = await thumbProjectCtx(ctx, String(body.project_id ?? ""));
   const form = sanitizeThumbForm(project.form);
+  // sem fonte escolhida no pedido, vale a fonte cadastrada na empresa
+  const house = companyFonts(brand);
+  if (house.title && !form.dir?.text_font) form.dir = { ...(form.dir ?? {}), text_font: house.title } as typeof form.dir;
   if (form.brief.trim().length < 15 && form.title.trim().length < 4) throw new Fail("Explique sobre o que é o vídeo (ou escreva o título).");
   const count = Math.max(1, Math.min(8, Number(body.count) || form.count || 6));
   const inputs = ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 4);
@@ -1530,9 +1537,14 @@ async function thumbImage(ctx: Ctx, body: Record<string, unknown>) {
       }
       for (const i of ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 2)) { try { refs.push(await download(ctx, i.path)); attach.push({ role: (["competitor", "inspiration", "own"].includes(i.role) ? i.role : "inspiration") as ThumbAttach["role"] }); } catch { /* arquivo sumiu */ } }
     }
-    const an = ((brand.thumb_analysis as ThumbAnalysis | null)?.categories?.[concept.category] ? brand.thumb_analysis : base?.thumb_analysis ?? brand.thumb_analysis) as ThumbAnalysis | null;
-    const learned = learnedBlock(an, concept.category ? [concept.category] : [], false);
+    // o cérebro vale sempre; o treino da empresa soma por cima e decide só o que for de estilo dela
+    const cats = concept.category ? [concept.category] : [];
+    const brain = (base?.thumb_analysis ?? (brand.is_base ? brand.thumb_analysis : null) ?? null) as ThumbAnalysis | null;
+    const mine = (brand.is_base ? null : brand.thumb_analysis ?? null) as ThumbAnalysis | null;
+    const learned = withCompany(learnedBlock(brain, cats, false), learnedBlock(mine, cats, false));
     const total = Number((await ctx.admin.from("thumb_versions").select("id", { count: "exact", head: true }).eq("project_id", project.id).is("parent_id", null)).count ?? 1);
+    const house = companyFonts(brand);
+    if (house.title && !form.dir?.text_font) form.dir = { ...(form.dir ?? {}), text_font: house.title } as typeof form.dir;
     const prompt = ver.parent_id && ver.feedback
       ? buildThumbRefinePrompt({ form, feedback: ver.feedback, attach })
       : buildThumbPrompt({ form, concept, index: Number(concept.index ?? ver.number ?? 1), total: Math.max(total, 1), attach, learned });
@@ -1610,7 +1622,7 @@ async function layoutTrain(ctx: Ctx, body: Record<string, unknown>) {
 async function layoutProjectCtx(ctx: Ctx, projectId: string) {
   const { data: project } = await ctx.asCaller.from("layout_projects").select("*").eq("id", projectId).single();
   if (!project) throw new Fail("Projeto de layout não encontrado ou sem permissão.", 404);
-  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, layout_skill_doc, layout_analysis").eq("id", project.brand_id).single();
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, layout_skill_doc, layout_analysis, fonts, font_prefs").eq("id", project.brand_id).single();
   const { data: base } = await ctx.admin.from("studio_brands").select("id, layout_skill_doc, layout_analysis").eq("is_base", true).maybeSingle();
   return { project, brand: brand!, base };
 }
@@ -1648,6 +1660,8 @@ async function layoutPlanAction(ctx: Ctx, body: Record<string, unknown>) {
   const { project, brand, base } = await layoutProjectCtx(ctx, String(body.project_id ?? ""));
   const form = sanitizeLayoutForm(project.form);
   if (form.business.trim().length < 2) throw new Fail("Informe o nome do negócio.");
+  const house = companyFonts(brand);
+  form.font_heading ||= house.title; form.font_body ||= house.body;
   const inputs = ((project.inputs ?? []) as LayoutInput[]).filter((i) => i.role !== "current").slice(0, 3);
   const imgs: unknown[] = [];
   for (const i of inputs) { try { imgs.push(imgPart(await download(ctx, i.path), "auto")); } catch { /* arquivo sumiu */ } }
@@ -1738,8 +1752,10 @@ async function layoutImage(ctx: Ctx, body: Record<string, unknown>) {
         if (row.section_key === "hero") for (const i of ((project.inputs ?? []) as LayoutInput[]).filter((x) => x.role !== "current").slice(0, 2)) { try { refs.push(await download(ctx, i.path)); attach.push({ role: i.role === "competitor" ? "competitor" : "inspiration" }); } catch { /* arquivo sumiu */ } }
       }
     }
-    const an = ((brand.layout_analysis as LayoutAnalysis | null)?.categories?.[plan.category] ? brand.layout_analysis : base?.layout_analysis ?? brand.layout_analysis) as LayoutAnalysis | null;
-    const learned = layoutLearnedBlock(an, plan.category ? [plan.category] : [], false);
+    const cats = plan.category ? [plan.category] : [];
+    const brain = (base?.layout_analysis ?? (brand.is_base ? brand.layout_analysis : null) ?? null) as LayoutAnalysis | null;
+    const mine = (brand.is_base ? null : brand.layout_analysis ?? null) as LayoutAnalysis | null;
+    const learned = withCompany(layoutLearnedBlock(brain, cats, false), layoutLearnedBlock(mine, cats, false));
     const concept = (row.concept ?? {}) as LayoutSectionPlan;
     const { count } = await ctx.admin.from("layout_sections").select("id", { count: "exact", head: true }).eq("project_id", project.id).eq("kind", "section").eq("is_current", true).eq("page_key", row.page_key);
     const { count: nBefore } = await ctx.admin.from("layout_sections").select("id", { count: "exact", head: true }).eq("project_id", project.id).eq("kind", "section").eq("is_current", true).eq("page_key", row.page_key).lt("position", row.position);
@@ -1816,7 +1832,7 @@ async function adTrain(ctx: Ctx, body: Record<string, unknown>) {
 async function adProjectCtx(ctx: Ctx, projectId: string) {
   const { data: project } = await ctx.asCaller.from("ad_projects").select("*").eq("id", projectId).single();
   if (!project) throw new Fail("Projeto de anúncio não encontrado ou sem permissão.", 404);
-  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, ad_skill_doc, ad_analysis").eq("id", project.brand_id).single();
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, ad_skill_doc, ad_analysis, fonts, font_prefs").eq("id", project.brand_id).single();
   const { data: base } = await ctx.admin.from("studio_brands").select("id, ad_skill_doc, ad_analysis").eq("is_base", true).maybeSingle();
   return { project, brand: brand!, base };
 }
@@ -1873,11 +1889,22 @@ async function adPlan(ctx: Ctx, body: Record<string, unknown>) {
   const used = (Array.isArray(body.used) ? (body.used as unknown[]).map((x) => clip(String(x), 160)) : []).slice(0, 24);
   const sys = adPlanSystem({ baseDoc: base?.ad_skill_doc, brandDoc: brand.is_base ? null : brand.ad_skill_doc, extra: noteOf(s, "ad_rules"), count, niche, codes: form.codes });
   const user = adPlanUser({ form, photos: photos.map((p, i) => ({ n: i + 1, role: p.role, label: p.label ?? "" })), site: research.site, research: research.text, used, feedback: body.feedback ? clip(String(body.feedback), 1200) : null, refs: cands.length, docs, hasLogo });
-  const content = [{ type: "text", text: user + (texts.length ? `\n\n# CONTEÚDO DOS DOCUMENTOS\n${texts.join("\n\n")}` : "") }, ...parts];
+  const house = companyFonts(brand);
+  const houseLine = house.title || house.body ? `\n\n# FONTES CADASTRADAS DA EMPRESA (use-as em "type", a menos que o pedido peça outra): títulos ${house.title || "a critério"}; texto ${house.body || "a critério"}` : "";
+  const content = [{ type: "text", text: user + houseLine + (texts.length ? `\n\n# CONTEÚDO DOS DOCUMENTOS\n${texts.join("\n\n")}` : "") }, ...parts];
   const out = await chat(key, model, sys, content, true);
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
-  const r = sanitizeAdConcepts(parsed, { count, form, photos: photos.length, refs: cands.length, strictNumbers: !inputs.some((i) => i.role === "doc"), extraText: used.join(" ") + " " + String(body.feedback ?? "") });
+  const r = sanitizeAdConcepts(parsed, { count, form, photos: photos.length, refs: cands.length, strictNumbers: !inputs.some((i) => i.role === "doc"), extraText: used.join(" ") + " " + String(body.feedback ?? ""), fonts: house });
   if (!r.concepts.length) throw new Fail("A IA não devolveu versões. Tente de novo com mais detalhes.", 502);
+  // o cliente disse no texto que o anexo é de um concorrente: o papel muda e a imagem sai do que vai para o gerador
+  const said = mentionsRival(form.request, ...photos.map((p) => p.label ?? ""), String(body.feedback ?? ""));
+  const found = said ? rivalNumbers(parsed, photos.length) : [];
+  const rivals = new Set(photos.map((p, i) => (p.role === "competitor" || found.includes(i + 1) ? i + 1 : 0)).filter(Boolean));
+  if (found.length) {
+    const paths = new Set(found.map((n) => photos[n - 1].path));
+    await ctx.admin.from("ad_projects").update({ inputs: inputs.map((x) => (paths.has(x.path) ? { ...x, role: "competitor" } : x)) }).eq("id", project.id);
+  }
+  for (const c of r.concepts) c.photos = c.photos.filter((n) => !rivals.has(n));
   const concepts = r.concepts.map((c, i) => {
     let refs = c.refs.map((x) => ({ ...x, id: cands[x.n - 1]?.id })).filter((x) => x.id);
     if (!refs.length && cands.length) refs = [cands[i % cands.length]].map((a) => ({ n: 0, id: a.id, take: "craft, hierarchy and typography quality" }));
@@ -1927,7 +1954,7 @@ async function adImage(ctx: Ctx, body: Record<string, unknown>) {
       if (row?.feedback) feedbacks.unshift(String(row.feedback));
       at = row?.parent_id ?? null;
     }
-    const fonts = adFonts(form, concept, feedbacks);
+    const fonts = adFonts(form, concept, feedbacks, companyFonts(brand));
     if (model.capabilities?.refs) {
       let chosen: AdInput[] = pickModelImages(inputs, concept, draft);
       if (mode === "refine") chosen = chosen.filter((i) => i.role === "logo" || i.role === "partner");

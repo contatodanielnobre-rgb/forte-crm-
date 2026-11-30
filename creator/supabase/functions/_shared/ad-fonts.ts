@@ -45,8 +45,11 @@ const parseType = (hint: string | undefined, dflt: number): AdFont | null => {
 };
 
 /** `texts`: o pedido original e depois cada ajuste, do mais antigo para o mais novo */
-export function adFontPlan(texts: string[], type?: { headline?: string; body?: string } | null): AdFontPlan {
+export function adFontPlan(texts: string[], type?: { headline?: string; body?: string } | null, company?: { title: string; body: string } | null): AdFontPlan {
   const plan: AdFontPlan = { headline: parseType(type?.headline, 700), body: parseType(type?.body, 400), button: null, asked: { headline: false, body: false, button: false } };
+  // fonte cadastrada na empresa vale como pedida; o que a pessoa escrever no pedido ou no ajuste passa por cima
+  if (company?.title) { plan.headline = { family: company.title, weight: 700 }; plan.asked.headline = true; }
+  if (company?.body) { plan.body = { family: company.body, weight: 400 }; plan.asked.body = true; }
   const set = (role: "headline" | "body" | "button", f: AdFont & { weighted: boolean }) => {
     const before = plan[role];
     const keep = before && before.family === f.family ? before.weight : role === "body" ? 400 : 700;
@@ -78,6 +81,21 @@ export function adFontPlan(texts: string[], type?: { headline?: string; body?: s
 export function quotedHeadline(request: string): string {
   const m = /(texto principal|t[ií]tulo|headline|chamada principal|texto grande)[^"“”\n]{0,90}["“]\s*([^"”\n]{3,90}?)\s*["”]/i.exec(request ?? "");
   return m ? m[2] : "";
+}
+
+const VAGUE = /serif|grotesc|script|manuscrit|limpa|moderna|elegante|negrito|caixa|fonte|similar|parecida|it[aá]lic|\+|\(/i;
+/** As fontes cadastradas na empresa ("Padrão da empresa"). Descrições ("serifada elegante") não contam: só nome de fonte. */
+export function companyFonts(b?: { fonts?: unknown; font_prefs?: unknown } | null): { title: string; body: string } {
+  const f = (b?.fonts ?? {}) as { title?: unknown; body?: unknown };
+  const list = ((b?.font_prefs as { list?: unknown } | null)?.list ?? []) as unknown[];
+  const name = (v: unknown) => {
+    const s = String(v ?? "").trim();
+    if (!s) return "";
+    const known = fontsIn(`fonte ${s}`)[0]?.family;
+    return known ?? (/^[A-Z][A-Za-z0-9]*( [A-Z0-9][A-Za-z0-9]*){0,3}$/.test(s) && !VAGUE.test(s) ? s : "");
+  };
+  const picked = (Array.isArray(list) ? list : []).map(name).filter(Boolean);
+  return { title: name(f.title) || picked[0] || "", body: name(f.body) || picked[1] || "" };
 }
 
 export const weightName = (w: number) => ({ 100: "Thin", 200: "ExtraLight", 300: "Light", 400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold", 800: "ExtraBold", 900: "Black" } as Record<number, string>)[w] ?? String(w);
