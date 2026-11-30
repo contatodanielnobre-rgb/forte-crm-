@@ -15,6 +15,11 @@ export const STUDIO_KINDS: Record<string, { label: string; en: string; formats: 
   carousel: { label: "carrossel", en: "carousel slide", formats: ["4:5", "1:1"], min: 3, max: 8 },
   thumb: { label: "thumbnail", en: "YouTube thumbnail", formats: ["16:9"], min: 1, max: 4 },
 };
+/** tipos que só o agente Kaio cria (as telas dos Studios continuam com os quatro de sempre) */
+export const AGENT_ONLY_KINDS: Record<string, { label: string; en: string; formats: string[] }> = {
+  logo: { label: "logo", en: "logo design", formats: ["1:1", "4:5", "16:9"] },
+  photo: { label: "foto", en: "photograph", formats: ["4:5", "1:1", "9:16", "16:9", "1.91:1"] },
+};
 export const SOURCE_KIND: Record<string, string> = { ads: "ad", static: "static", carousel: "carousel", thumb: "thumb" };
 export function sanitizeChoice(kind: unknown, format: unknown, count: unknown) {
   const k = Object.hasOwn(STUDIO_KINDS, String(kind)) ? String(kind) : "ad";
@@ -268,6 +273,32 @@ ${type ? `\n${type}` : ""}${rules.length ? `\n## CLIENT RULES\n${rules.join("\n"
 ${attach}
 
 ${ANTI}`;
+  const request = `- Client's request (Portuguese, context only): ${o.request}`;
+  if (o.kind === "logo") return `# TASK: DESIGN A PROFESSIONAL LOGO
+Flat vector logo presented alone, centered on a plain solid background with generous margin. No mockup, no 3D, no gradients unless asked, no scene, no extra decoration. Crisp edges, balanced letterforms, readable at small size.
+${[p.scene && `- Concept: ${p.scene}`, p.layout && `- Lockup: ${p.layout}`, p.composition && `- Construction: ${p.composition}`, p.background && `- Background: ${p.background}`, p.notes && `- Notes: ${p.notes}`, m.colors.length && `- Brand colors: ${m.colors.join(", ")}`, request].filter(Boolean).join("\n")}
+${type ? `\n${type}\n` : ""}
+## EXACT TEXT (write only this, letter by letter)
+${texts.join("\n") || `- "${o.name}"`}${rules.length ? `
+
+## CLIENT RULES (mandatory)
+${rules.join("\n")}` : ""}
+
+${attach}`;
+  if (o.kind === "photo") return `# TASK: CREATE A REALISTIC PHOTOGRAPH
+A real photograph taken by a professional, never an illustration or an AI-looking render. NO text, letters, numbers or watermarks added to the image (keep only what is printed on attached products or logos).
+## FRAME
+Aspect ${o.format}.
+## DIRECTION
+${[p.scene && `- Scene: ${p.scene}`, p.composition && `- Composition and camera: ${p.composition}`, p.background && `- Setting: ${p.background}`, p.people && `- People: ${p.people}`, p.layout && `- Framing: ${p.layout}`, p.notes && `- Notes: ${p.notes}`, m.colors.length && `- Color mood: ${m.colors.join(", ")}`, request].filter(Boolean).join("\n")}${rules.length ? `
+
+## CLIENT RULES (mandatory)
+${rules.join("\n")}` : ""}
+
+${attach}
+
+## NEVER
+Plastic skin, deformed hands, extra fingers, warped products, invented labels, floating objects, oversaturation, heavy glow.`;
   const same = p.ref_mode === "layout";
   return `# TASK: CREATE A NEW ${(STUDIO_KINDS[o.kind]?.en ?? "piece").toUpperCase()} FOR AN EXISTING BRAND
 You are the in-house senior art director of the "${o.name}" project. Same brand, ${same ? "same layout language as the approved pieces" : "a NEW art direction: this must NOT look like a text swap of an earlier piece"}. A real campaign, never AI-looking.

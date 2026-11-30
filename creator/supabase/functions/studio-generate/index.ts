@@ -47,7 +47,7 @@ import { buildPhotoMockupPrompt, LOGO_INSPECT_PROMPT, LOGO_INSPECT_SYSTEM, LOGO_
 import { AD_OBSERVE_SYSTEM, AD_SYNTH_SYSTEM, adLearned, adObservePrompt, adPlanSystem, adPlanUser, adScoreSystem, adScoreUser, adSynthUser, buildAdAdaptPrompt, buildAdPrompt, buildAdRefinePrompt, adFonts, mentionsRival, rivalNumbers, sanitizeAdjust, clientRefLabel, buildAdUpscalePrompt, compileAdSkill, nicheOfAd, pickAdRefs, pickModelImages, planPhotos, sanitizeAdAnalysis, sanitizeAdConcepts, sanitizeAdForm, sanitizeAdInputs, sanitizeAdObs, sanitizeScore, type AdAnalysis, type AdAttach, type AdConcept, type AdInput, type AdObs } from "../_shared/ad.ts";
 import { IMPROVE_TOOLS, improveContext, improveSystem, siteSummary, webResearch } from "../_shared/improve.ts";
 import { AD_SKILL } from "../_shared/ad-skill.ts";
-import { SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef, agentSystem, sanitizeAgent, sanitizeSpec } from "../_shared/studio.ts";
+import { AGENT_ONLY_KINDS, REF_ROLES, SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef, agentSystem, sanitizeAgent, sanitizeSpec } from "../_shared/studio.ts";
 import { CAPTION_SYSTEM, CAPTION_TONES, sanitizeCaption } from "../_shared/social-caption.ts";
 import { PATTERN_LAYOUT_BATCH, PATTERN_MIN_LAYOUTS, PATTERN_OBSERVE_SYSTEM, PATTERN_PRODUCT_BATCH, PATTERN_PRODUCT_SYSTEM, PATTERN_SYNTH_SYSTEM, SAMPLE_REQUESTS, buildPatternPrompt, catalog, cleanFonts, mentioned, patternExtras, patternSaySystem, pickPatternRefs, productBlock, productUser, sanitizePatternObs, sanitizePatternSay, sanitizeSeen, sanitizeSynth, synthUser, type PatternGuide, type PatternLayout, type PatternPiece, type PatternProduct } from "../_shared/pattern.ts";
 import { layoutFontsBlock, LAYOUT_ANALYZE_SYSTEM, LAYOUT_CATEGORIES, LAYOUT_OBSERVE_SYSTEM, LAYOUT_SYNTH_SYSTEM, buildMascotPrompt, buildSectionPrompt, buildSectionRefinePrompt, buildSystemBoardPrompt, compileLayoutSkill, computeLayoutStats, layoutAnalyzePrompt, layoutExemplarsBlock, layoutLearnedBlock, layoutObservePrompt, layoutPlanSystem, layoutPlanUser, layoutSynthUser, sanitizeLayoutAnalysis, sanitizeLayoutForm, sanitizeLayoutPlan, sanitizeLayoutSiteAnalysis, sanitizeSiteObs, type LayoutAnalysis, type LayoutAttach, type LayoutObs, type LayoutPagePlan, type LayoutPlan, type LayoutSectionPlan, type LayoutSiteAnalysis } from "../_shared/layout.ts";
@@ -2592,7 +2592,9 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
     const model = await pickImageModel(ctx, body.model_id, studio.model_id);
     if (!model.capabilities?.refs) throw new Fail(`${model.name} não aceita imagem de referência, necessária para manter o estilo. Escolha um modelo OpenAI/Gemini.`);
     const { key, baseUrl } = await providerKey(ctx, model.provider);
-    const kind = Object.hasOwn(STUDIO_KINDS, piece.kind) ? String(piece.kind) : "ad";
+    // o agente Kaio também cria logos e fotos, e diz o papel de cada imagem anexada (logo, pessoa, produto…)
+    const agentStudio = studio.source_kind === "kaio";
+    const kind = Object.hasOwn(STUDIO_KINDS, piece.kind) || (agentStudio && Object.hasOwn(AGENT_ONLY_KINDS, piece.kind)) ? String(piece.kind) : "ad";
     if (studio.source_kind === "padrao") return await patternImage(ctx, { piece, studio, brand, turn, model, key, baseUrl, kind });
     const draft = piece.quality === "draft";
     const refine = !!piece.parent_id;
@@ -2610,12 +2612,13 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
       if (first?.storage_path) await add(first.storage_path, { role: "first" });
     }
     const own = Array.isArray(piece.ref_paths) && piece.ref_paths.length ? piece.ref_paths : Array.isArray(turn.inputs) ? turn.inputs : [];
-    const inputs: StudioRef[] = (own as Row[]).map((x: Row) => ({ path: String(x.path), role: "new", label: x.label ? String(x.label) : undefined })).filter((x: StudioRef) => x.path.startsWith(`${brand.id}/`));
+    const inputs: StudioRef[] = (own as Row[]).map((x: Row) => ({ path: String(x.path), role: agentStudio && REF_ROLES.includes(String(x.role)) ? String(x.role) : "new", label: x.label ? String(x.label) : undefined })).filter((x: StudioRef) => x.path.startsWith(`${brand.id}/`));
     const plan = sanitizePiece(piece.plan);
     // peças antigas (sem direção de arte registrada) continuam levando a arte aprovada como modelo
     const mode = (piece.plan as Row | null)?.ref_mode ? plan.ref_mode : "layout";
     for (const r of pickStudioRefs({ refs: sanitizeRefs(studio.refs, brand.id), inputs, quality: String(piece.quality), refine, hasBase: attach.length > 0, mode })) await add(r.path, { role: r.role, label: r.label });
-    if (!refs.length) throw new Fail("As artes deste Studio não foram encontradas.", 404);
+    // no agente, uma peça pode nascer só do texto
+    if (!refs.length && !agentStudio) throw new Fail("As artes deste Studio não foram encontradas.", 404);
     const prompt = buildStudioPrompt({
       name: studio.name, memory: sanitizeMemory(studio.memory), lessons: sanitizeLessons(studio.lessons), piece: { ...plan, ref_mode: mode as "identity" | "style" | "layout" }, kind, format: piece.format,
       position: piece.position, total: Number(task?.count ?? turn.count ?? 1), attach, request: clip(task ? String(task.brief || turn.request) : turn.request, 800), refine,

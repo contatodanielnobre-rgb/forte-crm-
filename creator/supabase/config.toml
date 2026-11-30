@@ -16,3 +16,7 @@ verify_jwt = false
 # fila de treinos: confere o login da pessoa ou o segredo próprio
 [functions.training-worker]
 verify_jwt = false
+
+# agente Kaio: confere o login da pessoa ou a senha própria da VPS
+[functions.kaio]
+verify_jwt = false
