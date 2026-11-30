@@ -261,7 +261,7 @@ const baseName = (n: string) => n.replace(/\.[^.]+$/, '').toLowerCase()
 export async function uploadAssets(
   brandId: string, filesIn: File[], kind: AssetKind, userId: string,
   limits: { bytesLeft: number; refsLeft: number }, onUpdate: (u: UploadState[]) => void, concurrency = 3,
-  extra: { labels?: string[]; saved?: boolean; maxSide?: number; compact?: boolean; signal?: AbortSignal; onEnd?: (e: UploadEnd) => void; known?: { name: string; size_bytes: number }[]; tags?: string[] } = {},
+  extra: { labels?: string[]; saved?: boolean; maxSide?: number; compact?: boolean; signal?: AbortSignal; onEnd?: (e: UploadEnd) => void; known?: { name: string; size_bytes: number; label?: string | null }[]; tags?: string[] } = {},
 ) {
   const files = filesIn
   const items: UploadState[] = files.map((f) => ({ id: crypto.randomUUID(), name: f.name, progress: 0, status: 'queued' }))
@@ -273,7 +273,8 @@ export async function uploadAssets(
   // chegou no limite (ou a pessoa mandou parar): ninguém começa mais nenhum arquivo
   let stopped: UploadEnd['stopped'] = null
   // o que já está na pasta (mesmo nome e mesmo tamanho) não sobe de novo: dá para escolher a pasta inteira outra vez
-  const known = new Set((extra.known ?? []).map((a) => `${a.name}|${a.size_bytes}`))
+  // imagem comprimida depois do envio guarda o tamanho antigo na etiqueta ("orig:123")
+  const known = new Set((extra.known ?? []).flatMap((a) => [`${a.name}|${a.size_bytes}`, ...(a.label?.startsWith('orig:') ? [`${a.name}|${a.label.slice(5)}`] : [])]))
   const knownNames = new Set((extra.known ?? []).map((a) => baseName(a.name)))
   const has = (name: string, size: number) => known.has(`${name}|${size}`)
 

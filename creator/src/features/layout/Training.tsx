@@ -158,7 +158,7 @@ function SiteRefs({ brand, onTrain }: { brand: Brand; onTrain: () => void }) {
         className={cn('group flex w-full flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-9 text-center transition', drag ? 'border-brand bg-brand-soft/60' : 'border-zinc-300 bg-white/60 hover:border-ink hover:bg-white')}>
         <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-white shadow-card transition group-hover:scale-105"><UploadCloud className="h-6 w-6" /></span>
         <p className="font-display text-base font-semibold tracking-tight">Arraste os sites de referência ou clique para escolher</p>
-        <p className="mt-1 max-w-xl text-sm text-zinc-500">Prints da página inteira, vários prints, PDF ou vídeo de rolagem. Lotes de até 1500 recortes (cerca de 150 sites): treine e suba mais. PNG, JPG, WEBP, PDF, WEBM ou MP4.</p>
+        <p className="mt-1 max-w-xl text-sm text-zinc-500">Prints da página inteira, vários prints, PDF ou vídeo de rolagem. Lotes de até 1500 recortes (um print comprido ou um PDF vira vários): treine e suba mais. PNG, JPG, WEBP, PDF, WEBM ou MP4.</p>
       </button>
       <input ref={input} type="file" accept={ACCEPT_SITE} multiple hidden data-testid="layout-ref-input" onChange={(e) => { if (e.target.files) pick(Array.from(e.target.files)); e.target.value = '' }} />
 
@@ -221,7 +221,7 @@ function SiteRefs({ brand, onTrain }: { brand: Brand; onTrain: () => void }) {
       </div>
 
       {pending && <NewSitesModal files={pending} brand={brand} onClose={() => setPending(null)} onDone={(n, left) => { setPending(null); setNotice(n); setRest(left); refresh() }} />}
-      <BatchDialog notice={notice} onClose={() => setNotice(null)} noun="site(s)" onTrain={onTrain} steps={['Treinar este lote', 'Subir os próximos sites']} trainHint={`Cada lote leva até ${MAX_BATCH_SLICES} recortes (cerca de 150 sites). Treine a IA com este lote e depois suba os próximos.`} />
+      <BatchDialog notice={notice} onClose={() => setNotice(null)} noun="site(s)" onTrain={onTrain} steps={['Treinar este lote', 'Subir os próximos sites']} trainHint={`Cada lote leva até ${MAX_BATCH_SLICES} recortes; um print comprido ou um PDF vira vários recortes. Treine a IA com este lote e depois suba os próximos.`} />
       {view && <SiteModal site={view} onClose={() => setView(null)} onChanged={refresh} />}
       <ConfirmDialog open={confirm} onClose={() => setConfirm(false)} onConfirm={() => remove(sel.size === 0 && view ? [view] : (sites ?? []).filter((s) => sel.has(s.id)))} danger title="Excluir sites" message="Os sites e os recortes serão apagados. Para a IA esquecer o estilo deles, treine novamente depois." confirmLabel="Excluir" />
     </div>
