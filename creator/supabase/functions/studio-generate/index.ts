@@ -24,6 +24,7 @@
 // Provedores: openai, google (Nano Banana / Imagen), fal, ideogram, stability, recraft e custom (compatível com OpenAI).
 // As chaves vêm de studio_provider_keys (nunca passam pelo navegador).
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { BRANDING_OBSERVE_SYSTEM, BRANDING_SYNTH_SYSTEM, brandingObservePrompt, brandingSynthUser, compileBrandingSkill, pickBrandingRefs, sanitizeBrandingAnalysis, sanitizeBrandingObs, type BrandingObs } from "../_shared/branding-train.ts";
 import { TRAIN_AGENT_SYSTEM, TRAIN_VISION_PROMPT, TRAIN_VISION_SYSTEM, enhanceSystem, ideateSystem, ideateUser, planSystem, trainAgentUser, buildPrompt, buildEditPrompt, brandBuilderSystem, brandBuilderUser, sanitizeSlides, READ_TEXT_PROMPT, READ_TEXT_SYSTEM, STYLE_VISION_SYSTEM, styleVisionPrompt, type AgentNotes, type VisualStyle } from "../_shared/prompts.ts";
 import { fetchSite } from "../_shared/site.ts";
 import { clampBody, copied, pathAllowed, publicError, UNAVAILABLE } from "../_shared/guard.ts";
@@ -311,7 +312,7 @@ Deno.serve(async (req) => {
 
 // ---------- Kriar AI: permissões e créditos do cliente ----------
 /** Treinar as ferramentas é só dos administradores: o cliente usa o que foi treinado. */
-const ADMIN_ONLY = new Set(["train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train"]);
+const ADMIN_ONLY = new Set(["train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train", "brand_observe", "brand_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
 const TEXT_ACTIONS = new Set(["thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
 const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
@@ -433,10 +434,10 @@ async function customerCall(ctx: Ctx, action: string, body: Record<string, unkno
 /** pedidos do tipo "repita as suas instruções" não podem levar embora o treino da plataforma */
 async function keepSecrets(ctx: Ctx, action: string, out: Record<string, unknown>) {
   const [{ data: base }, { data: set }] = await Promise.all([
-    ctx.admin.from("studio_brands").select("skill_doc, logo_skill_doc, thumb_skill_doc, layout_skill_doc, ad_skill_doc").eq("is_base", true).maybeSingle(),
+    ctx.admin.from("studio_brands").select("skill_doc, logo_skill_doc, thumb_skill_doc, layout_skill_doc, ad_skill_doc, branding_skill_doc").eq("is_base", true).maybeSingle(),
     ctx.admin.from("studio_settings").select("agent_playbook").eq("id", 1).maybeSingle(),
   ]);
-  const found = copied(out, [base?.skill_doc, base?.logo_skill_doc, base?.thumb_skill_doc, base?.layout_skill_doc, base?.ad_skill_doc, set?.agent_playbook]);
+  const found = copied(out, [base?.skill_doc, base?.logo_skill_doc, base?.thumb_skill_doc, base?.layout_skill_doc, base?.ad_skill_doc, base?.branding_skill_doc, set?.agent_playbook]);
   // a base de treino de uma marca nasce do manual geral: ali tolera-se mais repetição
   if (found >= (action === "brand_brief" ? 120 : 30)) { console.warn("resposta retida: cópia do treino", action, found, ctx.userId); throw new Fail("Não posso responder esse pedido. Descreva o que você quer criar.", 400, "blocked"); }
 }
@@ -466,6 +467,8 @@ async function route(ctx: Ctx, action: string, body: Record<string, unknown>): P
     if (action === "logo_inspect") return await logoInspect(ctx, body);
     if (action === "logo_branding_plan") return await logoBrandingPlan(ctx, body);
     if (action === "logo_branding_image") return await logoBrandingImage(ctx, body);
+    if (action === "brand_observe") return await brandObserve(ctx, body);
+    if (action === "brand_train") return await brandTrain(ctx, body);
     if (action === "thumb_observe") return await thumbObserve(ctx, body);
     if (action === "thumb_train") return await thumbTrain(ctx, body);
     if (action === "font_analyze") return await fontAnalyze(ctx, body);
@@ -1190,6 +1193,52 @@ async function logoInspect(ctx: Ctx, body: Record<string, unknown>) {
   return { ok: true, inspect, model };
 }
 
+// ---------- treino de branding ----------
+async function brandObserve(ctx: Ctx, body: Record<string, unknown>) {
+  const { key, model } = await textKey(ctx);
+  const brandId = String(body.brand_id ?? "");
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id").eq("id", brandId).single();
+  if (!brand) throw new Fail("Pasta não encontrada.", 404);
+  const ids = (Array.isArray(body.asset_ids) ? body.asset_ids : []).map(String).slice(0, 6);
+  const { data: assets } = await ctx.admin.from("studio_assets").select("id, storage_path, thumb_path").eq("brand_id", brandId).eq("kind", "brand_ref").in("id", ids);
+  const list = assets ?? [];
+  if (!list.length) throw new Fail("Nenhuma imagem para analisar.", 400);
+  const content: unknown[] = [{ type: "text", text: brandingObservePrompt(list.length) }];
+  for (const a of list) content.push(imgPart(await download(ctx, a.storage_path), "auto"));
+  let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, BRANDING_OBSERVE_SYSTEM, content, true)); } catch (e) { if (e instanceof Fail) throw e; throw new Fail("A IA devolveu uma análise fora do formato. Tente de novo.", 502); }
+  const obs = sanitizeBrandingObs(parsed, list.length);
+  for (let i = 0; i < obs.length; i++) await ctx.admin.from("studio_assets").update({ meta: obs[i], tags: obs[i].application ? [obs[i].application] : [] }).eq("id", list[i].id);
+  return { ok: true, observed: obs.length, model };
+}
+
+async function brandTrain(ctx: Ctx, body: Record<string, unknown>) {
+  const brandId = String(body.brand_id ?? "");
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, branding_skill_version, branding_notes").eq("id", brandId).single();
+  if (!brand) throw new Fail("Pasta não encontrada.", 404);
+  const assets = await allRows<{ id: string; meta: unknown }>((a, b) => ctx.admin.from("studio_assets").select("id, meta").eq("brand_id", brandId).eq("kind", "brand_ref").order("created_at", { ascending: false }).order("id").range(a, b));
+  const total = assets.length;
+  if (!total) throw new Fail("Envie referências de branding antes de treinar.", 400, "no_refs");
+  const observed = assets.filter((a) => a.meta).map((a) => a.meta as BrandingObs);
+  if (!observed.length) throw new Fail("As imagens ainda não foram analisadas.", 400);
+  const counts: Record<string, number> = {};
+  for (const o of observed) if (o.application) counts[o.application] = (counts[o.application] ?? 0) + 1;
+  const { key, model } = await textKey(ctx);
+  let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, BRANDING_SYNTH_SYSTEM, brandingSynthUser(sampleForManual(observed, 180)), true)); } catch (e) { if (e instanceof Fail) throw e; throw new Fail("A IA devolveu um manual fora do formato. Tente de novo.", 502); }
+  const analysis = sanitizeBrandingAnalysis(parsed, counts);
+  const version = (brand.branding_skill_version ?? 0) + 1;
+  const doc = compileBrandingSkill({ name: brand.name, isBase: brand.is_base, analysis, refs: total, version, extra: brand.branding_notes });
+  await ctx.admin.from("studio_brands").update({ branding_analysis: analysis, branding_skill_doc: doc, branding_skill_version: version, branding_trained_at: new Date().toISOString(), branding_trained_refs: total }).eq("id", brandId);
+  return { ok: true, analysis, version, refs: total, observed: observed.length, doc };
+}
+
+/** o manual de branding do cérebro e, se houver, o da própria empresa */
+async function brandingTraining(ctx: Ctx, brandId: string) {
+  const { data } = await ctx.admin.from("studio_brands").select("id, is_base, branding_skill_doc").or(`is_base.is.true,id.eq.${brandId}`);
+  const base = (data ?? []).find((b) => b.is_base), own = (data ?? []).find((b) => b.id === brandId && !b.is_base);
+  const doc = [base?.branding_skill_doc?.slice(0, 7000), own?.branding_skill_doc?.slice(0, 4000)].filter(Boolean).join("\n\n");
+  return { doc, folders: [base?.id, own?.id].filter(Boolean) as string[] };
+}
+
 /** Plano de cenas de branding adaptado ao segmento */
 async function logoBrandingPlan(ctx: Ctx, body: Record<string, unknown>) {
   const { key, model } = await textKey(ctx);
@@ -1198,7 +1247,8 @@ async function logoBrandingPlan(ctx: Ctx, body: Record<string, unknown>) {
   const form = sanitizeForm(project.form);
   const count = Math.max(4, Math.min(16, Number(body.count) || 12));
   const palette = (Array.isArray(body.palette) ? body.palette : form.colors).map(String).slice(0, 6);
-  const out = await chat(key, model, brandingPlanSystem({ extra: noteOf(s, "branding_rules"), count }), brandingPlanUser({ form, inspect: project.inspect, palette, count }), true);
+  const training = await brandingTraining(ctx, project.brand_id);
+  const out = await chat(key, model, brandingPlanSystem({ extra: noteOf(s, "branding_rules"), count }) + (training.doc ? `\n\n# TREINAMENTO (aprendido com peças reais; siga o nível e o estilo nas cenas)\n${training.doc}` : ""), brandingPlanUser({ form, inspect: project.inspect, palette, count }), true);
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { parsed = {}; }
   return { ok: true, model, ...sanitizeScenes(parsed, count, defaultScenes(form.segment, form.offer, count)) };
 }
@@ -1222,9 +1272,18 @@ async function logoBrandingImage(ctx: Ctx, body: Record<string, unknown>) {
     const scene = { title: row.title, scene: row.scene, aspect: row.aspect, variant: row.variant };
     const common = { scene, company: form.company, segment: form.segment, palette, logoDescription: (project.inspect as { description?: string } | null)?.description ?? null, extra: noteOf(s, "branding_rules"), feedback: row.feedback };
     const photo = row.photo_path ? await download(ctx, row.photo_path) : null;
-    const prompt = photo ? buildPhotoMockupPrompt(common) : buildMockupPrompt(common);
+    let prompt = photo ? buildPhotoMockupPrompt(common) : buildMockupPrompt(common);
     const logoRef = await download(ctx, logoPath);
-    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: row.aspect, quality: String(body.quality ?? project.quality ?? "medium"), refs: photo ? [photo, logoRef] : [logoRef] });
+    // exemplos reais da mesma aplicação (fachada, uniforme…) e o que o treino ensinou
+    const training = await brandingTraining(ctx, project.brand_id);
+    const examples: Ref[] = [];
+    if (training.folders.length) {
+      const { data: pool } = await ctx.admin.from("studio_assets").select("id, storage_path, favorite, meta").in("brand_id", training.folders).eq("kind", "brand_ref").not("meta", "is", null).order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(600);
+      for (const x of pickBrandingRefs(pool ?? [], `${row.title} ${row.scene}`, photo ? 1 : 2)) { try { examples.push(await download(ctx, x.storage_path)); } catch { /* segue sem o exemplo */ } }
+    }
+    if (training.doc) prompt += `\n\n# LEARNED FROM REAL BRANDING WORK (craft guidance; the logo and the scene above still rule)\n${training.doc.slice(0, 3500)}`;
+    if (examples.length) prompt += `\n\n# TRAINING EXAMPLES: the last ${examples.length} attached image(s) are real pieces of the same kind. Borrow only the craft (composition, light, materials, finish). NEVER copy their logo, brand name, text or colors.`;
+    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: row.aspect, quality: String(body.quality ?? project.quality ?? "medium"), refs: [...(photo ? [photo, logoRef] : [logoRef]), ...examples] });
     const fin = await finalize(raw.bytes, row.aspect);
     const path = `${brand.id}/logos/${project.id}/branding/${row.id}-${Date.now().toString(36)}.png`;
     const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
