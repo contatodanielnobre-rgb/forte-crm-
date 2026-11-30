@@ -1,3 +1,4 @@
+import { NICHE_LIST, nicheId } from "./categories.ts";
 // Treino de branding: a IA lê cada referência (fachada, uniforme, veículo, embalagem, manual…) e escreve o manual que
 // dirige os mockups. As melhores referências da mesma aplicação acompanham a geração, como exemplo de acabamento.
 const clip = (s: unknown, n: number) => String(s ?? "").replace(/\u0000/g, "").trim().slice(0, n);
@@ -18,19 +19,19 @@ export const BRANDING_APPS: [string, string, RegExp][] = [
 const APP_IDS = new Set(BRANDING_APPS.map(([id]) => id));
 export const appOf = (text: string) => BRANDING_APPS.find(([, , re]) => re.test(text))?.[0] ?? "";
 
-export interface BrandingObs { summary: string; application: string; business: string; layout: string; color: string; materials: string; light: string; typography: string; quality: number; strengths: string[]; problems: string[] }
+export interface BrandingObs { niche?: string; summary: string; application: string; business: string; layout: string; color: string; materials: string; light: string; typography: string; quality: number; strengths: string[]; problems: string[] }
 
 export const BRANDING_OBSERVE_SYSTEM = "Você é diretor de branding. Analisa peças reais de identidade visual aplicada e descreve, com precisão técnica, como a marca foi aplicada e o que faz a peça parecer real e profissional. Não invente o que não dá para ver. Responda SEMPRE em JSON válido, em português do Brasil.";
 export function brandingObservePrompt(n: number) {
   return `Analise as ${n} imagens anexas, na ordem. Devolva JSON { "items": [ ${n} objetos ] }, cada um:
-{ "summary": "o que é a peça (1 frase)", "application": "uma de: ${BRANDING_APPS.map(([id]) => id).join(", ")}", "business": "ramo da empresa que aparece", "layout": "onde e em que tamanho a marca entra, grafismos, hierarquia", "color": "paleta e uso das cores", "materials": "materiais, acabamento e como a marca é impressa/bordada/montada", "light": "luz, ângulo e cenário da foto", "typography": "tipografia vista", "quality": 1 a 10, "strengths": ["até 4"], "problems": ["até 4"] }`;
+{ "niche": "o ramo da empresa, um destes ids: ${NICHE_LIST} (ou vazio)", "summary": "o que é a peça (1 frase)", "application": "uma de: ${BRANDING_APPS.map(([id]) => id).join(", ")}", "business": "ramo da empresa que aparece", "layout": "onde e em que tamanho a marca entra, grafismos, hierarquia", "color": "paleta e uso das cores", "materials": "materiais, acabamento e como a marca é impressa/bordada/montada", "light": "luz, ângulo e cenário da foto", "typography": "tipografia vista", "quality": 1 a 10, "strengths": ["até 4"], "problems": ["até 4"] }`;
 }
 export function sanitizeBrandingObs(raw: unknown, n: number): BrandingObs[] {
   const list = obj(raw).items;
   return (Array.isArray(list) ? list : []).slice(0, n).map((x) => {
     const r = obj(x);
     return {
-      summary: clip(r.summary, 240), application: APP_IDS.has(String(r.application)) ? String(r.application) : appOf(String(r.summary ?? "")), business: clip(r.business, 80), layout: clip(r.layout, 400), color: clip(r.color, 240), materials: clip(r.materials, 300), light: clip(r.light, 240), typography: clip(r.typography, 200),
+      niche: nicheId(r.niche), summary: clip(r.summary, 240), application: APP_IDS.has(String(r.application)) ? String(r.application) : appOf(String(r.summary ?? "")), business: clip(r.business, 80), layout: clip(r.layout, 400), color: clip(r.color, 240), materials: clip(r.materials, 300), light: clip(r.light, 240), typography: clip(r.typography, 200),
       quality: Math.max(1, Math.min(10, Math.round(Number(r.quality)) || 5)), strengths: arr(r.strengths, 4, 160), problems: arr(r.problems, 4, 160),
     };
   });
@@ -61,9 +62,9 @@ export function compileBrandingSkill(o: { name: string; isBase: boolean; analysi
 }
 
 /** as referências que acompanham uma cena: mesma aplicação, favoritas e melhores notas, sem repetir sempre as mesmas */
-export function pickBrandingRefs<T extends { meta: unknown; favorite: boolean }>(pool: T[], sceneText: string, n = 2): T[] {
+export function pickBrandingRefs<T extends { meta: unknown; favorite: boolean }>(pool: T[], sceneText: string, n = 2, niche = ""): T[] {
   const app = appOf(sceneText);
   if (!app) return [];
-  const score = (x: T) => (x.favorite ? 20 : 0) + Number((x.meta as BrandingObs | null)?.quality ?? 0) + Math.random() * 4;
+  const score = (x: T) => (niche && (x.meta as BrandingObs | null)?.niche === niche ? 30 : 0) + (x.favorite ? 20 : 0) + Number((x.meta as BrandingObs | null)?.quality ?? 0) + Math.random() * 4;
   return pool.filter((x) => (x.meta as BrandingObs | null)?.application === app && Number((x.meta as BrandingObs).quality) >= 6).map((x) => ({ x, s: score(x) })).sort((a, b) => b.s - a.s).slice(0, n).map((y) => y.x);
 }

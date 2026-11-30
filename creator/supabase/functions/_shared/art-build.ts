@@ -19,16 +19,20 @@ export async function carouselStudio(o: {
   timeoutMs?: number
   /** fontes aprendidas na skill de tipografia */
   type?: string
+  /** ramo do pedido: as referências dele vêm primeiro */
+  niche?: string
 }): Promise<Art | null> {
   const { admin, gen, brand, base } = o;
   const saved = await admin.from("studio_art").select("data").eq("generation_id", String(gen.id)).maybeSingle();
   if (saved.error) return null;
   if (saved.data?.data) return saved.data.data as Art;
   const { data: slides } = await admin.from("studio_images").select("slide_index, role, slide_text, slide_notes").eq("generation_id", String(gen.id)).eq("is_current", true).order("slide_index");
-  const refsOf = async (id: string) => ((await admin.from("studio_assets").select("id, storage_path, thumb_path, favorite, tags").eq("brand_id", id).eq("kind", "reference").order("created_at", { ascending: false }).limit(200)).data ?? []) as { id: string; storage_path: string; thumb_path: string | null; favorite: boolean; tags: string[] }[];
+  const refsOf = async (id: string) => ((await admin.from("studio_assets").select("id, storage_path, thumb_path, favorite, tags, meta").eq("brand_id", id).eq("kind", "reference").order("created_at", { ascending: false }).limit(200)).data ?? []) as { id: string; storage_path: string; thumb_path: string | null; favorite: boolean; tags: string[] }[];
   let pool = await refsOf(String(brand.id));
   // marca com poucas referências próprias aprende também com o treino base da agência
   if (pool.length < 8 && base && base.id !== brand.id) pool = [...pool, ...await refsOf(base.id)];
+  const niche = o.niche;
+  if (niche) pool = [...pool].sort((a, b) => Number((b as { meta?: { niche?: string } }).meta?.niche === niche) - Number((a as { meta?: { niche?: string } }).meta?.niche === niche));
   const style = ((gen.meta ?? {}) as Record<string, unknown>).style as string | undefined;
   const seen: { id: string; ref: ArtImage }[] = [];
   await Promise.all(artCandidates(pool, style ?? null, 12).map(async (c) => { try { seen.push({ id: c.id, ref: await o.download(c.thumb_path ?? c.storage_path) }); } catch (_) { /* referência que sumiu fica de fora */ } }));
