@@ -47,7 +47,7 @@ import { buildPhotoMockupPrompt, LOGO_INSPECT_PROMPT, LOGO_INSPECT_SYSTEM, LOGO_
 import { AD_OBSERVE_SYSTEM, AD_SYNTH_SYSTEM, adLearned, adObservePrompt, adPlanSystem, adPlanUser, adScoreSystem, adScoreUser, adSynthUser, buildAdAdaptPrompt, buildAdPrompt, buildAdRefinePrompt, adFonts, mentionsRival, rivalNumbers, sanitizeAdjust, clientRefLabel, buildAdUpscalePrompt, compileAdSkill, nicheOfAd, pickAdRefs, pickModelImages, planPhotos, sanitizeAdAnalysis, sanitizeAdConcepts, sanitizeAdForm, sanitizeAdInputs, sanitizeAdObs, sanitizeScore, type AdAnalysis, type AdAttach, type AdConcept, type AdInput, type AdObs } from "../_shared/ad.ts";
 import { IMPROVE_TOOLS, improveContext, improveSystem, siteSummary, webResearch } from "../_shared/improve.ts";
 import { AD_SKILL } from "../_shared/ad-skill.ts";
-import { SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef } from "../_shared/studio.ts";
+import { SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef, agentSystem, sanitizeAgent, sanitizeSpec } from "../_shared/studio.ts";
 import { CAPTION_SYSTEM, CAPTION_TONES, sanitizeCaption } from "../_shared/social-caption.ts";
 import { PATTERN_LAYOUT_BATCH, PATTERN_MIN_LAYOUTS, PATTERN_OBSERVE_SYSTEM, PATTERN_PRODUCT_BATCH, PATTERN_PRODUCT_SYSTEM, PATTERN_SYNTH_SYSTEM, SAMPLE_REQUESTS, buildPatternPrompt, catalog, cleanFonts, mentioned, patternExtras, patternSaySystem, pickPatternRefs, productBlock, productUser, sanitizePatternObs, sanitizePatternSay, sanitizeSeen, sanitizeSynth, synthUser, type PatternGuide, type PatternLayout, type PatternPiece, type PatternProduct } from "../_shared/pattern.ts";
 import { layoutFontsBlock, LAYOUT_ANALYZE_SYSTEM, LAYOUT_CATEGORIES, LAYOUT_OBSERVE_SYSTEM, LAYOUT_SYNTH_SYSTEM, buildMascotPrompt, buildSectionPrompt, buildSectionRefinePrompt, buildSystemBoardPrompt, compileLayoutSkill, computeLayoutStats, layoutAnalyzePrompt, layoutExemplarsBlock, layoutLearnedBlock, layoutObservePrompt, layoutPlanSystem, layoutPlanUser, layoutSynthUser, sanitizeLayoutAnalysis, sanitizeLayoutForm, sanitizeLayoutPlan, sanitizeLayoutSiteAnalysis, sanitizeSiteObs, type LayoutAnalysis, type LayoutAttach, type LayoutObs, type LayoutPagePlan, type LayoutPlan, type LayoutSectionPlan, type LayoutSiteAnalysis } from "../_shared/layout.ts";
@@ -131,6 +131,7 @@ interface GenInput {
   refs: Ref[]; edit?: { image: Ref; mask?: Ref; annotated?: Ref }
   mask?: Ref
   small?: boolean
+  signal?: AbortSignal
 }
 
 const blob = (r: Ref) => new Blob([r.bytes], { type: r.mime });
@@ -150,7 +151,7 @@ function costFromUsage(provider: string, u?: Usage): number | null {
 }
 
 async function openaiLike(i: GenInput, base: string): Promise<Out> {
-  const r = await openaiImage({ key: i.key, base, model: i.apiModel, prompt: i.prompt, aspect: i.aspect, quality: i.quality, refs: i.refs, edit: i.edit ? { image: i.edit.image, mask: i.edit.mask } : undefined, mask: i.mask, small: i.small });
+  const r = await openaiImage({ key: i.key, base, model: i.apiModel, prompt: i.prompt, aspect: i.aspect, quality: i.quality, refs: i.refs, edit: i.edit ? { image: i.edit.image, mask: i.edit.mask } : undefined, mask: i.mask, small: i.small, signal: i.signal });
   return { bytes: r.bytes, usage: r.usage };
 }
 
@@ -248,9 +249,9 @@ async function runProvider(i: GenInput): Promise<Out> {
 }
 
 // ---------- texto (LLM) ----------
-async function chat(key: string, model: string, system: string, user: unknown, jsonMode = false): Promise<string> {
+async function chat(key: string, model: string, system: string, user: unknown, jsonMode = false, signal?: AbortSignal): Promise<string> {
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, signal,
     body: JSON.stringify({
       model, messages: [{ role: "system", content: system }, { role: "user", content: user }],
       ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
@@ -342,7 +343,7 @@ Deno.serve(async (req) => {
 /** Treinar as ferramentas é só dos administradores: o cliente usa o que foi treinado. */
 const ADMIN_ONLY = new Set(["logo_observe", "ref_observe", "type_read", "type_verify", "type_profile", "train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train", "brand_observe", "brand_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
-const TEXT_ACTIONS = new Set(["carousel_train", "thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
+const TEXT_ACTIONS = new Set(["studio_agent", "carousel_train", "thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
 const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
 /** ação de imagem → tabela, campo do id e tabela "mãe", que guarda a qualidade escolhida */
 const IMAGE_ROWS: Record<string, [string, string, string]> = {
@@ -539,6 +540,7 @@ async function route(ctx: Ctx, action: string, body: Record<string, unknown>): P
     if (action === "studio_create") return await studioCreate(ctx, body);
     if (action === "studio_learn") return await studioLearn(ctx, body);
     if (action === "studio_say") return await studioSay(ctx, body);
+    if (action === "studio_agent") return await studioAgent(ctx, body);
     if (action === "studio_image") return await studioImage(ctx, body);
     if (action === "pattern_create") return await patternCreate(ctx, body);
     if (action === "pattern_observe") return await patternObserve(ctx, body);
@@ -2399,6 +2401,92 @@ async function studioLearn(ctx: Ctx, body: Record<string, unknown>) {
 }
 
 /** um pedido em conversa vira as peças planejadas (as imagens são geradas depois, uma a uma) */
+// ---------- interromper ----------
+const canceled = () => new Fail("Pedido interrompido.", 409, "canceled");
+async function runCanceled(ctx: Ctx, run: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(run)) return false;
+  const { data } = await ctx.admin.from("studio_cancels").select("run").eq("run", run).eq("user_id", ctx.userId).maybeSingle();
+  return !!data;
+}
+/** corta o pedido ao provedor assim que a pessoa tocar em Interromper */
+function watchCancel(check: () => Promise<boolean>) {
+  const stop = new AbortController();
+  let on = true;
+  (async () => { while (on) { await new Promise((r) => setTimeout(r, 1500)); if (on && await check().catch(() => false)) { on = false; stop.abort(); } } })();
+  return { signal: stop.signal, done: () => { on = false; } };
+}
+/** as imagens enviadas com o pedido: só da própria empresa, cada uma com o nome usado no @ */
+function sentInputs(raw: unknown, brandId: string): StudioRef[] {
+  return (Array.isArray(raw) ? raw : []).slice(0, 10).map((x) => x as Row)
+    .map((x) => ({ path: String(x?.path ?? ""), role: "new", ...(x?.label ? { label: clip(String(x.label), 80) } : {}) }))
+    .filter((x) => x.path.startsWith(`${brandId}/`) && !/(\.\.|\/\/|%|\\)/.test(x.path));
+}
+async function studioHistory(ctx: Ctx, studioId: string) {
+  const { data: turnRows } = await ctx.admin.from("project_studio_turns").select("id, request, reply").eq("studio_id", studioId).order("created_at", { ascending: false }).limit(6);
+  const turns = (turnRows ?? []) as Row[];
+  const { data: made } = turns.length ? await ctx.admin.from("project_studio_pieces").select("turn_id, plan").in("turn_id", turns.map((t) => t.id)).order("position") : { data: [] };
+  return turns.slice().reverse().map((t) => ({ request: clip(t.request, 500), reply: clip(t.reply, 300), pieces: ((made ?? []) as Row[]).filter((p) => p.turn_id === t.id).map((p) => { const x = sanitizePiece(p.plan); return [x.title, x.headline].filter(Boolean).join(": "); }).slice(0, 8) }));
+}
+
+/** modo agente: entende o pedido inteiro, monta o plano e prepara todas as peças */
+async function studioAgent(ctx: Ctx, body: Record<string, unknown>) {
+  const { key, model } = await textKey(ctx);
+  const { studio, brand } = await studioCtx(ctx, String(body.studio_id ?? ""));
+  const request = clip(String(body.text ?? "").trim(), 3000);
+  if (request.length < 3) throw new Fail("Escreva o que você quer criar.");
+  if (studio.source_kind === "padrao") throw new Fail("Nos padrões de layout, peça um carrossel ou um post.");
+  const run = String(body.run_id ?? "");
+  let allow4k = true;
+  if (ctx.brands) { const { data: ent } = await ctx.admin.rpc("kreator_entitlements", { p_user: ctx.userId }); allow4k = ((ent?.perms ?? []) as string[]).includes("4k"); }
+  const spec = sanitizeSpec(body.tasks);
+  const sent = sentInputs(body.inputs, brand.id);
+  const refs = sanitizeRefs(studio.refs, brand.id);
+  const memory = sanitizeMemory(studio.memory), lessons = sanitizeLessons(studio.lessons);
+  const history = await studioHistory(ctx, studio.id);
+  const defaultKind = Object.hasOwn(STUDIO_KINDS, String(studio.kind)) ? String(studio.kind) : "ad";
+  const { data: base } = await ctx.admin.from("studio_brands").select("skill_doc, ad_skill_doc").eq("is_base", true).maybeSingle();
+  const wantsAd = spec.length ? spec.some((s) => s.kind === "ad") : defaultKind === "ad" || /an[uú]ncio/i.test(request);
+  const skill = [wantsAd ? [AD_SKILL, base?.ad_skill_doc].filter(Boolean).join("\n\n").slice(0, 8_000) : "", base?.skill_doc].filter(Boolean).join("\n\n");
+  const content: unknown[] = [];
+  const arts = refs.filter((r) => r.role === "art");
+  for (const a of [...new Set([arts[0], ...arts.slice().reverse()].filter(Boolean))].slice(0, 3)) { try { content.push({ type: "text", text: "ARTE APROVADA" }, imgPart(await download(ctx, a.path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
+  for (let i = 0; i < sent.length; i++) { try { content.push({ type: "text", text: `IMAGEM ENVIADA @${sent[i].label || i + 1}` }, imgPart(await download(ctx, sent[i].path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
+  const user = [
+    memoryBlock(studio.name, memory, lessons),
+    history.length ? `# CONVERSA ATÉ AQUI (do mais antigo ao mais novo)\n${history.map((h) => `Cliente: ${h.request}\nVocê: ${h.reply}${h.pieces.length ? `\nPeças feitas: ${h.pieces.join(" | ")}` : ""}`).join("\n\n")}` : "",
+    sent.length ? `# IMAGENS ENVIADAS AGORA (o pedido pode citar pelo nome com @)\n${sent.map((s, i) => `- @${s.label || i + 1}`).join("\n")}` : "",
+    `# PEDIDO DE AGORA\n${request}`,
+  ].filter(Boolean).join("\n\n");
+  // quem interrompeu enquanto as imagens eram abertas não chega a chamar a IA
+  if (await runCanceled(ctx, run)) throw canceled();
+  const w = watchCancel(() => runCanceled(ctx, run));
+  let out = "";
+  try { out = await chat(key, model, agentSystem({ name: studio.name, defaultKind, spec, skill }), [{ type: "text", text: user }, ...content], true, w.signal); }
+  catch (e) { if (w.signal.aborted) throw canceled(); throw e; }
+  finally { w.done(); }
+  let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  const known = numbersIn([request, ...memory.facts, memory.summary, ...lessons.map((l) => l.text), ...history.map((h) => `${h.request} ${h.pieces.join(" ")}`)].join(" "));
+  const plan = sanitizeAgent(parsed, { known, names: sent.map((s) => s.label || ""), spec, defaultKind, allow4k });
+  if (!plan.tasks.length) throw new Fail("A IA não montou o plano. Conte com mais detalhes o que você quer.", 502);
+  if (await runCanceled(ctx, run)) throw canceled();
+
+  const fresh = plan.remember.filter((m) => !lessons.some((l) => l.text.toLowerCase() === m.text.toLowerCase())).map((m) => ({ id: crypto.randomUUID().slice(0, 8), ...m }));
+  const first = plan.tasks[0];
+  const { data: turn, error } = await ctx.admin.from("project_studio_turns").insert({
+    studio_id: studio.id, brand_id: brand.id, created_by: ctx.userId, request, reply: plan.reply, remembered: fresh, kind: first.kind, format: first.format, count: plan.total, quality: first.quality, inputs: sent,
+    agent: { tasks: plan.tasks.map(({ pieces: _p, ...t }) => t) },
+  }).select("id").single();
+  if (error || !turn) throw new Fail("Não consegui guardar o pedido.", 500);
+  const rows = plan.tasks.flatMap((t, k) => {
+    const mine = t.refs.length ? sent.filter((s) => t.refs.includes(s.label || "")).map((s) => ({ path: s.path, label: s.label })) : null;
+    return t.pieces.map((p, i) => ({ studio_id: studio.id, turn_id: turn.id, brand_id: brand.id, kind: t.kind, format: t.format, position: i + 1, quality: t.quality, plan: p, task: k, ref_paths: mine }));
+  });
+  const { data: pieces, error: pe } = await ctx.admin.from("project_studio_pieces").insert(rows).select("id, position, task, kind");
+  if (pe) { console.error("agente: peças", pe.message); await ctx.admin.from("project_studio_turns").delete().eq("id", turn.id); throw new Fail("Não consegui preparar as peças.", 500); }
+  await ctx.admin.from("project_studios").update({ lessons: sanitizeLessons([...lessons, ...fresh]), updated_at: new Date().toISOString() }).eq("id", studio.id);
+  return { ok: true, turn_id: turn.id, reply: plan.reply, pieces: pieces ?? [] };
+}
+
 async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
   const { key, model } = await textKey(ctx);
   const { studio, brand } = await studioCtx(ctx, String(body.studio_id ?? ""));
@@ -2414,9 +2502,8 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
   const choice = target ? { kind: String(target.kind), format: String(target.format), count: 1 } : sanitizeChoice(body.kind, body.format, body.count);
   const quality = ["draft", "high", "4k"].includes(String(body.quality)) ? String(body.quality) : "high";
   // imagens enviadas junto: só da própria empresa
-  const sent: StudioRef[] = (Array.isArray(body.inputs) ? body.inputs : []).slice(0, 3).map((x) => x as Row)
-    .map((x) => ({ path: String(x?.path ?? ""), role: "new", ...(x?.label ? { label: clip(String(x.label), 80) } : {}) }))
-    .filter((x) => x.path.startsWith(`${brand.id}/`) && !/(\.\.|\/\/|%|\\)/.test(x.path));
+  const sent = sentInputs(body.inputs, brand.id);
+  const run = String(body.run_id ?? "");
 
   const refs = sanitizeRefs(studio.refs, brand.id);
   const memory = sanitizeMemory(studio.memory), lessons = sanitizeLessons(studio.lessons);
@@ -2434,7 +2521,14 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
   for (let i = 0; i < sent.length; i++) { try { content.push({ type: "text", text: `IMAGEM ENVIADA ${i + 1}` }, imgPart(await download(ctx, sent[i].path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
   const targetPlan = target ? sanitizePiece(target.plan) : null;
   const user = sayUser({ block: memoryBlock(studio.name, memory, lessons), history, request, target: targetPlan, attachments: sent.map((s) => s.label || "imagem nova"), kind: choice.kind, format: choice.format });
-  const out = await chat(key, model, saySystem({ name: studio.name, kind: choice.kind, count: choice.count, refine: !!target, skill }), [{ type: "text", text: user }, ...content], true);
+  // quem interrompeu enquanto as imagens eram abertas não chega a chamar a IA
+  if (await runCanceled(ctx, run)) throw canceled();
+  const w = watchCancel(() => runCanceled(ctx, run));
+  let out = "";
+  try { out = await chat(key, model, saySystem({ name: studio.name, kind: choice.kind, count: choice.count, refine: !!target, skill }), [{ type: "text", text: user }, ...content], true, w.signal); }
+  catch (e) { if (w.signal.aborted) throw canceled(); throw e; }
+  finally { w.done(); }
+  if (await runCanceled(ctx, run)) throw canceled();
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
   const known = numbersIn([request, ...memory.facts, memory.summary, ...lessons.map((l) => l.text), ...history.map((h) => `${h.request} ${h.pieces.join(" ")}`), targetPlan ? JSON.stringify(targetPlan) : ""].join(" "));
   const r = sanitizeSay(parsed, { count: choice.count, known, target: targetPlan });
@@ -2459,11 +2553,16 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
   const { data: piece } = await ctx.asCaller.from("project_studio_pieces").select("*").eq("id", id).single();
   if (!piece) throw new Fail("Peça não encontrada ou sem permissão.", 404);
   if (piece.status === "done") throw new Fail("Esta peça já foi criada.", 409);
-  await ctx.admin.from("project_studio_pieces").update({ status: "running", error: null }).eq("id", id);
+  const { data: started } = await ctx.admin.from("project_studio_pieces").update({ status: "running", error: null }).eq("id", id).neq("status", "canceled").select("id");
+  if (!started?.length) throw canceled();
+  const stopped = async () => (await ctx.admin.from("project_studio_pieces").select("status").eq("id", id).maybeSingle()).data?.status === "canceled";
+  const w = watchCancel(stopped);
   try {
     const { studio, brand } = await studioCtx(ctx, piece.studio_id);
-    const { data: turn } = await ctx.admin.from("project_studio_turns").select("request, inputs, count").eq("id", piece.turn_id).single();
+    const { data: turn } = await ctx.admin.from("project_studio_turns").select("request, inputs, count, agent").eq("id", piece.turn_id).single();
     if (!turn) throw new Fail("O pedido desta peça não foi encontrado.", 404);
+    // no modo agente, cada entrega tem o seu total de slides, o seu pedido e as suas imagens
+    const task = piece.task !== null && piece.task !== undefined ? ((turn.agent as { tasks?: Row[] } | null)?.tasks ?? [])[Number(piece.task)] : null;
     const model = await pickImageModel(ctx, body.model_id, studio.model_id);
     if (!model.capabilities?.refs) throw new Fail(`${model.name} não aceita imagem de referência, necessária para manter o estilo. Escolha um modelo OpenAI/Gemini.`);
     const { key, baseUrl } = await providerKey(ctx, model.provider);
@@ -2479,28 +2578,36 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
       await add(parent.storage_path, { role: "parent" });
     } else if (kind === "carousel" && piece.position > 1) {
       // os outros slides nascem olhando a capa, para o carrossel ficar igual do começo ao fim
-      const { data: first } = await ctx.admin.from("project_studio_pieces").select("storage_path").eq("turn_id", piece.turn_id).eq("position", 1).eq("status", "done").maybeSingle();
+      let q = ctx.admin.from("project_studio_pieces").select("storage_path").eq("turn_id", piece.turn_id).eq("position", 1).eq("status", "done");
+      if (task) q = q.eq("task", piece.task);
+      const { data: first } = await q.limit(1).maybeSingle();
       if (first?.storage_path) await add(first.storage_path, { role: "first" });
     }
-    const inputs: StudioRef[] = (Array.isArray(turn.inputs) ? turn.inputs : []).map((x: Row) => ({ path: String(x.path), role: "new", label: x.label ? String(x.label) : undefined })).filter((x: StudioRef) => x.path.startsWith(`${brand.id}/`));
+    const own = Array.isArray(piece.ref_paths) && piece.ref_paths.length ? piece.ref_paths : Array.isArray(turn.inputs) ? turn.inputs : [];
+    const inputs: StudioRef[] = (own as Row[]).map((x: Row) => ({ path: String(x.path), role: "new", label: x.label ? String(x.label) : undefined })).filter((x: StudioRef) => x.path.startsWith(`${brand.id}/`));
     for (const r of pickStudioRefs({ refs: sanitizeRefs(studio.refs, brand.id), inputs, quality: String(piece.quality), refine, hasBase: attach.length > 0 })) await add(r.path, { role: r.role, label: r.label });
     if (!refs.length) throw new Fail("As artes deste Studio não foram encontradas.", 404);
     const prompt = buildStudioPrompt({
       name: studio.name, memory: sanitizeMemory(studio.memory), lessons: sanitizeLessons(studio.lessons), piece: sanitizePiece(piece.plan), kind, format: piece.format,
-      position: piece.position, total: Number(turn.count ?? 1), attach, request: clip(turn.request, 800), refine,
+      position: piece.position, total: Number(task?.count ?? turn.count ?? 1), attach, request: clip(task ? String(task.brief || turn.request) : turn.request, 800), refine,
     });
-    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs, small: draft });
+    if (await stopped()) throw canceled();
+    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs, small: draft, signal: w.signal });
     const fin = await finalize(raw.bytes, piece.format);
+    if (await stopped()) throw canceled();
     const path = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;
     const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
-    await ctx.admin.from("project_studio_pieces").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 20000), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage) }).eq("id", id);
+    const { data: saved } = await ctx.admin.from("project_studio_pieces").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 20000), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage) }).eq("id", id).neq("status", "canceled").select("id");
+    if (!saved?.length) { await ctx.admin.storage.from("studio").remove([path]); throw canceled(); }
     await ctx.admin.from("project_studios").update({ updated_at: new Date().toISOString() }).eq("id", studio.id);
     return { ok: true, path, attached: attach.map((a) => a.role) };
   } catch (e) {
-    await ctx.admin.from("project_studio_pieces").update({ status: "error", error: (e instanceof Error ? e.message : String(e)).slice(0, 600) }).eq("id", id);
+    // interrompida: fica marcada assim (não é erro) e o crédito volta
+    if (w.signal.aborted || (e instanceof Fail && e.code === "canceled")) throw canceled();
+    await ctx.admin.from("project_studio_pieces").update({ status: "error", error: (e instanceof Error ? e.message : String(e)).slice(0, 600) }).eq("id", id).neq("status", "canceled");
     throw e;
-  }
+  } finally { w.done(); }
 }
 
 // ---------- Seguir layout: o padrão de uma empresa (é um Studio com artes de layout e produtos próprios) ----------

@@ -9,6 +9,8 @@ export interface OpenAIImageInput {
   mask?: ImgRef
   /** rascunho de teste: tela menor (lado curto 832 px), que custa bem menos */
   small?: boolean
+  /** interrompe o pedido ao provedor */
+  signal?: AbortSignal
 }
 export interface OpenAIUsage { input_tokens?: number; output_tokens?: number; input_tokens_details?: { text_tokens?: number; image_tokens?: number } }
 
@@ -54,11 +56,11 @@ async function send(i: OpenAIImageInput, size: string): Promise<Response> {
     inputs.forEach((r) => fd.append("image[]", blob(r), r.name));
     const mask = i.edit ? i.edit.mask : i.mask;
     if (mask) fd.set("mask", blob(mask), "mask.png");
-    return await fetch(`${base}/images/edits`, { method: "POST", headers, body: fd });
+    return await fetch(`${base}/images/edits`, { method: "POST", headers, body: fd, signal: i.signal });
   }
   return await fetch(`${base}/images/generations`, {
     method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: i.model, prompt: i.prompt, size, quality, n: 1 }),
+    body: JSON.stringify({ model: i.model, prompt: i.prompt, size, quality, n: 1 }), signal: i.signal,
   });
 }
 
