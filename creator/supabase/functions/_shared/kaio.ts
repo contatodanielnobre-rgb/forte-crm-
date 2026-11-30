@@ -30,7 +30,7 @@ const PIECE = O({
   headline: S(""), sub: S(""), price: S(""), badge: S(""), cta: S(""), bullets: A(S(""), ""), layout: S("inglês"), typography: S("inglês"),
   fonts: A(O({ family: S(""), weight: { type: "number" } }), "fontes citadas"), ref_mode: { type: "string", enum: ["identity", "style", "layout"] },
   scene: S("inglês"), composition: S("inglês"), background: S("inglês"), people: S("inglês"), notes: S("inglês"),
-  usar_logo: { type: "boolean" }, refs: A(S(""), "nomes @ das imagens do chat que vão para o gerador"), personagens: A(S(""), "ids de personagens salvos"), ajustar: S("nome da arte a editar, ex.: arte-2"),
+  usar_logo: { type: "boolean" }, logo_arquivo: S("nome @ da imagem anexada que É a logo, se a pessoa mandou uma"), refs: A(S(""), "nomes @ das imagens do chat que vão para o gerador"), personagens: A(S(""), "ids de personagens salvos"), ajustar: S("nome da arte a editar, ex.: arte-2"),
 }, ["tipo", "formato", "nome"]);
 
 export const TOOLS = [
@@ -72,7 +72,7 @@ const FIELD = ["texto", "texto_longo", "escolha", "varias", "fonte", "personagem
 const FORMATS: Record<string, string[]> = { ad: ["4:5", "9:16", "1:1", "1.91:1"], static: ["4:5", "1:1", "9:16"], carousel: ["4:5", "1:1"], thumb: ["16:9"], logo: ["1:1", "4:5", "16:9"], photo: ["4:5", "1:1", "9:16", "16:9", "1.91:1"] };
 export const MAX_PIECES = 16;
 
-export interface ProposalPiece { kind: string; format: string; quality: string; name: string; plan: StudioPiece; logo: boolean; refs: string[]; cast: string[]; adjust: string; label?: string; piece_id?: string }
+export interface ProposalPiece { kind: string; format: string; quality: string; name: string; plan: StudioPiece; logo: boolean; logoRef: string; refs: string[]; cast: string[]; adjust: string; label?: string; piece_id?: string }
 export interface Answer {
   bubbles: string[]; form: Row | null; proposal: { title: string; brief: string; brand_id: string; pieces: ProposalPiece[] } | null;
   docs: { title: string; type: string; content: string }[]; approval: Row | null; buttons: { label: string; to: string }[]; suggestions: string[];
@@ -95,7 +95,7 @@ export function sanitizeAnswer(raw: unknown, o: { allow4k: boolean; known: Set<s
     if (quality === "4k" && !o.allow4k) quality = "high";
     const plan = sanitizePiece({ ...x, title: x.nome });
     return {
-      kind, format, quality, name: clip(x.nome, 70) || `Peça ${i + 1}`, plan: { ...plan, title: plan.title || `Peça ${i + 1}` }, logo: x.usar_logo === true,
+      kind, format, quality, name: clip(x.nome, 70) || `Peça ${i + 1}`, plan: { ...plan, title: plan.title || `Peça ${i + 1}` }, logo: x.usar_logo === true, logoRef: clip(x.logo_arquivo, 40).replace(/^@/, "").toLowerCase(),
       refs: arr(x.refs).map((s) => clip(s, 40).replace(/^@/, "").toLowerCase()).filter(Boolean).slice(0, 8),
       cast: arr(x.personagens).map((s) => clip(s, 40)).filter((s) => UUID.test(s)).slice(0, 4), adjust: clip(x.ajustar, 40).replace(/^@/, "").toLowerCase(),
     };

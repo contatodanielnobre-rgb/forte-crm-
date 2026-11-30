@@ -48,6 +48,7 @@ import { AD_OBSERVE_SYSTEM, AD_SYNTH_SYSTEM, adLearned, adObservePrompt, adPlanS
 import { IMPROVE_TOOLS, improveContext, improveSystem, siteSummary, webResearch } from "../_shared/improve.ts";
 import { AD_SKILL } from "../_shared/ad-skill.ts";
 import { AGENT_ONLY_KINDS, REF_ROLES, SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef, agentSystem, sanitizeAgent, sanitizeSpec } from "../_shared/studio.ts";
+import { fontsInRules, rulesBlock, emptyKit, type Kit } from "../_shared/agent-kit.ts";
 import { CAPTION_SYSTEM, CAPTION_TONES, sanitizeCaption } from "../_shared/social-caption.ts";
 import { PATTERN_LAYOUT_BATCH, PATTERN_MIN_LAYOUTS, PATTERN_OBSERVE_SYSTEM, PATTERN_PRODUCT_BATCH, PATTERN_PRODUCT_SYSTEM, PATTERN_SYNTH_SYSTEM, SAMPLE_REQUESTS, buildPatternPrompt, catalog, cleanFonts, mentioned, patternExtras, patternSaySystem, pickPatternRefs, productBlock, productUser, sanitizePatternObs, sanitizePatternSay, sanitizeSeen, sanitizeSynth, synthUser, type PatternGuide, type PatternLayout, type PatternPiece, type PatternProduct } from "../_shared/pattern.ts";
 import { layoutFontsBlock, LAYOUT_ANALYZE_SYSTEM, LAYOUT_CATEGORIES, LAYOUT_OBSERVE_SYSTEM, LAYOUT_SYNTH_SYSTEM, buildMascotPrompt, buildSectionPrompt, buildSectionRefinePrompt, buildSystemBoardPrompt, compileLayoutSkill, computeLayoutStats, layoutAnalyzePrompt, layoutExemplarsBlock, layoutLearnedBlock, layoutObservePrompt, layoutPlanSystem, layoutPlanUser, layoutSynthUser, sanitizeLayoutAnalysis, sanitizeLayoutForm, sanitizeLayoutPlan, sanitizeLayoutSiteAnalysis, sanitizeSiteObs, type LayoutAnalysis, type LayoutAttach, type LayoutObs, type LayoutPagePlan, type LayoutPlan, type LayoutSectionPlan, type LayoutSiteAnalysis } from "../_shared/layout.ts";
@@ -344,7 +345,7 @@ Deno.serve(async (req) => {
 const ADMIN_ONLY = new Set(["logo_observe", "ref_observe", "type_read", "type_verify", "type_profile", "train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train", "brand_observe", "brand_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
 const TEXT_ACTIONS = new Set(["studio_agent", "carousel_train", "thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
-const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
+const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "studio_concept", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
 /** ação de imagem → tabela, campo do id e tabela "mãe", que guarda a qualidade escolhida */
 const IMAGE_ROWS: Record<string, [string, string, string]> = {
   image: ["studio_images", "image_id", "studio_generations"], edit: ["studio_images", "image_id", "studio_generations"],
@@ -491,6 +492,7 @@ async function keepSecrets(ctx: Ctx, action: string, out: Record<string, unknown
 
 async function route(ctx: Ctx, action: string, body: Record<string, unknown>): Promise<unknown> {
   {
+    if (action === "studio_concept") return await studioConcept(ctx, body);
     if (action === "image" || action === "edit") return await generateImage(ctx, body, action === "edit");
     if (action === "plan") return await plan(ctx, body);
     if (action === "enhance") return await enhance(ctx, body);
@@ -2574,6 +2576,182 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
   return { ok: true, turn_id: turn.id, reply: r.reply, pieces: pieces ?? [] };
 }
 
+// ---------- Kaio: anúncios e thumbnails saem pelos MESMOS motores treinados dos criadores ----------
+/** peças que usam o planejador e o prompt do criador (treino da casa, referências reais, logo, parceiras e regras) */
+const AGENT_ENGINE = new Set(["ad", "static", "thumb"]);
+async function agentPiece(ctx: Ctx, id: string) {
+  const { data: piece } = await ctx.asCaller.from("project_studio_pieces").select("*").eq("id", id).single();
+  if (!piece) throw new Fail("Peça não encontrada ou sem permissão.", 404);
+  const { studio, brand: small } = await studioCtx(ctx, piece.studio_id);
+  if (studio.source_kind !== "kaio") throw new Fail("Esta peça não é do agente.");
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, name, is_base, ad_skill_doc, ad_analysis, thumb_skill_doc, thumb_analysis, fonts, font_prefs").eq("id", small.id).single();
+  const { data: turn } = await ctx.admin.from("project_studio_turns").select("request, agent").eq("id", piece.turn_id).single();
+  if (!turn || !brand) throw new Fail("O pedido desta peça não foi encontrado.", 404);
+  const task = ((turn.agent as { tasks?: Row[] } | null)?.tasks ?? [])[Number(piece.task)];
+  const saved = (turn.agent as { kit?: Kit } | null)?.kit;
+  const kit: Kit = { ...emptyKit(String(brand.name)), ...(saved ?? {}) };
+  const own = (Array.isArray(piece.ref_paths) ? piece.ref_paths : []) as { path: string; label?: string; role?: string }[];
+  return { piece: piece as Row, brand: brand as Row, kit, request: clip(String(task?.brief || turn.request), 900), own: own.filter((x) => String(x.path).startsWith(`${brand.id}/`)) };
+}
+type AgentPiece = Awaited<ReturnType<typeof agentPiece>>;
+
+/** o formulário do criador de anúncios, preenchido com o kit da pasta e com a peça que a pessoa aprovou */
+function agentAdForm(a: AgentPiece) {
+  const p = sanitizePiece(a.piece.plan), k = a.kit;
+  const words = [p.headline, p.sub, p.badge, ...p.bullets, p.scene, p.layout, p.composition, p.notes].join(" ").toLowerCase();
+  const named = k.partners.filter((x) => words.includes(x.toLowerCase()) || words.includes(x.toLowerCase().split(" ")[0]));
+  const partners = named.length ? named : /logo|marks?\b|ferramentas|tool|brands|parceir/.test(words) ? k.partners : [];
+  const rules = k.rules.map((r) => `${r.type === "dont" ? "Nunca" : r.type === "do" ? "Sempre" : "Informação"}: ${r.text}`).join("\n");
+  return sanitizeAdForm({
+    company: k.company || a.brand.name, segment: k.segment, city: k.city, website: k.website, colors: k.colors, cta: p.cta || k.cta, avoid: k.avoid, partners, headline: p.headline,
+    price: p.price ? { show: true, to: p.price } : { show: false }, formats: [a.piece.format], count: 1,
+    request: [a.request, k.campaign && `Contexto da campanha desta marca: ${k.campaign}`,
+      `Textos aprovados pelo cliente (copie letra por letra, não acrescente outros): chamada "${p.headline}"${p.sub ? `, apoio "${p.sub}"` : ""}${p.badge ? `, selo "${p.badge}"` : ""}${p.bullets.length ? `, itens ${p.bullets.map((b) => `"${b}"`).join(", ")}` : ""}${p.cta ? `, botão "${p.cta}"` : ""}.`,
+      `Direção desta peça: ${[p.layout, p.scene, p.composition, p.background, p.people].filter(Boolean).join(" ")}`, rules && `REGRAS DO CLIENTE (obrigatórias):\n${rules}`].filter(Boolean).join("\n\n"),
+  });
+}
+
+async function agentAdConcept(ctx: Ctx, a: AgentPiece): Promise<AdConcept> {
+  const { key, model } = await textKey(ctx);
+  const s = await settings(ctx);
+  const form = agentAdForm(a), niche = nicheOfAd(form);
+  const { data: base } = await ctx.admin.from("studio_brands").select("id, ad_skill_doc").eq("is_base", true).maybeSingle();
+  const parts: unknown[] = [];
+  if (a.kit.logo) { try { parts.push({ type: "text", text: "LOGO" }, imgPart(await download(ctx, a.kit.logo), "auto")); } catch { /* logo apagada */ } }
+  for (const path of a.kit.arts.slice(0, 2)) { try { parts.push({ type: "text", text: "ARTE JÁ APROVADA DESTA MARCA (siga a identidade: paleta, logo, acabamento; NÃO copie o layout nem os textos)" }, imgPart(await download(ctx, path), "low")); } catch { /* arte apagada */ } }
+  const photos = a.kit.photos.map((p) => ({ ...p, name: p.label }));
+  for (let i = 0; i < photos.length; i++) { try { parts.push({ type: "text", text: `FOTO ${i + 1}` }, imgPart(await download(ctx, photos[i].path), "low")); } catch { /* foto apagada */ } }
+  const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [a.brand.id, base?.id ?? a.brand.id]).eq("kind", "ad_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
+  const { data: recent } = await ctx.admin.from("project_studio_pieces").select("plan").eq("brand_id", a.brand.id).order("created_at", { ascending: false }).limit(16);
+  const used = new Set((recent ?? []).flatMap((v) => (((v.plan as Row | null)?.concept as AdConcept | undefined)?.refs ?? []).map((r) => r.id).filter(Boolean) as string[]));
+  const cands = pickAdRefs((pool ?? []).map((x) => ({ id: x.id as string, tags: (x.tags ?? []) as string[], obs: x.meta as AdObs | null, favorite: !!x.favorite, path: (x.thumb_path ?? x.storage_path) as string })), niche, used, 8);
+  const imgs = await Promise.all(cands.map(async (c) => { try { return await download(ctx, c.path); } catch { return null; } }));
+  cands.forEach((c, i) => { if (imgs[i]) parts.push({ type: "text", text: `REF ${i + 1}${c.obs?.summary ? `: ${c.obs.summary}` : ""}` }, imgPart(imgs[i]!, "low")); });
+  const house = companyFonts(a.brand);
+  const sys = adPlanSystem({ baseDoc: base?.ad_skill_doc, brandDoc: a.brand.is_base ? null : a.brand.ad_skill_doc, extra: noteOf(s, "ad_rules"), count: 1, niche, codes: form.codes });
+  const user = adPlanUser({ form, photos: photos.map((p, i) => ({ n: i + 1, role: p.role, label: p.label })), used: [], refs: cands.length, docs: [], hasLogo: !!a.kit.logo });
+  const letters = rulesBlock(a.kit.rules);
+  const learnedType = await typeContext(ctx, a.brand.id, "ad_ref", [niche]);
+  const content = [{ type: "text", text: user + (letters ? `\n\n# REGRAS DO CLIENTE (valem mais que referência, nicho e manual)\n${letters}` : "") + learnedType }, ...parts];
+  const out = await chat(key, model, sys, content, true);
+  let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  const r = sanitizeAdConcepts(parsed, { count: 1, form, photos: photos.length, refs: cands.length, strictNumbers: false, extraText: a.request, fonts: house });
+  const c = r.concepts[0];
+  if (!c) throw new Fail("Não consegui montar a direção desta arte. Tente de novo.", 502);
+  const p = sanitizePiece(a.piece.plan);
+  let refs = c.refs.map((x) => ({ ...x, id: cands[x.n - 1]?.id })).filter((x) => x.id);
+  if (!refs.length) refs = cands.slice(0, 2).map((x) => ({ n: 0, id: x.id, take: "craft, hierarchy, typography quality and finishing" }));
+  const same = (b: string) => form.partners.some((x) => x.toLowerCase() === b.toLowerCase());
+  // os textos são os que a pessoa aprovou na proposta, nunca outros
+  return { ...c, headline: p.headline || c.headline, sub: p.sub, badge: p.badge, cta: p.cta || form.cta, bullets: p.bullets.filter((b) => !same(b)), footer: [], price: { from: "", to: p.price, label: "", note: "" }, refs };
+}
+
+async function agentThumbForm(ctx: Ctx, a: AgentPiece) {
+  const p = sanitizePiece(a.piece.plan);
+  const people = a.own.filter((x) => x.role === "person");
+  const house = companyFonts(a.brand);
+  const asked = fontsInRules([...a.kit.rules.filter((r) => r.type === "do").map((r) => r.text)])[0]?.family;
+  return sanitizeThumbForm({
+    title: p.headline || a.request.slice(0, 120), channel: a.kit.company,
+    brief: [a.request, p.scene, p.composition, p.background, p.people, p.notes, rulesBlock(a.kit.rules) && `REGRAS DO CLIENTE:\n${rulesBlock(a.kit.rules)}`, people.length && `Há ${people.length} foto(s) de pessoa anexada(s): preserve o mesmo rosto.`].filter(Boolean).join("\n"),
+    text_mode: p.headline ? "custom" : "auto", text_custom: p.headline, count: 1, dir: { text_font: asked || house.title || "" },
+  });
+}
+async function agentThumbConcept(ctx: Ctx, a: AgentPiece): Promise<ThumbConcept> {
+  const { key, model } = await textKey(ctx);
+  const s = await settings(ctx);
+  const form = await agentThumbForm(ctx, a);
+  const { data: base } = await ctx.admin.from("studio_brands").select("id, thumb_skill_doc, thumb_analysis").eq("is_base", true).maybeSingle();
+  const fonts: Record<string, FontProfile> = { ...((base?.thumb_analysis as ThumbAnalysis | null)?.fonts ?? {}) };
+  const sys = thumbIdeateSystem({ baseDoc: base?.thumb_skill_doc ?? null, brandDoc: a.brand.is_base ? null : a.brand.thumb_skill_doc, extra: noteOf(s, "thumb_rules"), count: 1, categories: form.categories, fonts }) + await typeContext(ctx, a.brand.id, "thumb_ref", form.categories);
+  const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [a.brand.id, base?.id ?? a.brand.id]).eq("kind", "thumb_ref").not("meta", "is", null).order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(500);
+  const isCat = (t: string) => THUMB_CATEGORIES.some((c) => c.id === t);
+  const items = (pool ?? []).map((x) => ({ id: x.id as string, tags: ((x.tags ?? []) as string[]).filter(isCat), favorite: !!x.favorite, obs: x.meta as ThumbObs, storage_path: x.storage_path as string, thumb_path: x.thumb_path as string | null }));
+  const cands = pickRefCandidates(items, form.categories, new Set(), 10);
+  const parts: unknown[] = [];
+  const imgs = await Promise.all(cands.map(async (c) => { try { return await download(ctx, c.thumb_path ?? c.storage_path); } catch { return null; } }));
+  cands.forEach((c, i) => { if (imgs[i]) parts.push({ type: "text", text: `REF ${i + 1} [${c.tags.join("/")}] ${c.obs.summary}` }, imgPart(imgs[i]!, "low")); });
+  for (const x of a.own.slice(0, 3)) { try { parts.unshift({ type: "text", text: `IMAGEM DO CLIENTE (${x.role})` }, imgPart(await download(ctx, x.path), "low")); } catch { /* sumiu */ } }
+  const text = thumbIdeateUser({ form, inputs: [], refine: null, used: [], exemplars: exemplarsBlock(items.map((x) => ({ obs: x.obs, tags: x.tags })), form.categories), recent: "", candidates: `# REFERÊNCIAS VISUAIS: ${parts.length / 2} imagens, as REF são thumbnails reais do treino; escolha o que emular (campo "refs").` });
+  const out = await chat(key, model, sys, [{ type: "text", text }, ...parts], true);
+  let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  const c = sanitizeThumbConcepts(parsed, 1, form, cands.length, fonts).concepts[0];
+  if (!c) throw new Fail("Não consegui montar a direção desta thumbnail. Tente de novo.", 502);
+  let refs = (c.refs ?? []).map((x) => ({ n: x.n, id: cands[x.n - 1]?.id, take: x.take })).filter((x) => x.id);
+  if (!refs.length) refs = cands.slice(0, 3).map((x) => ({ n: 0, id: x.id, take: "craft, framing, lighting, color grading and text treatment" }));
+  return { ...c, refs };
+}
+
+/** primeiro passo (texto): a direção de arte pelo criador treinado, guardada na peça. A imagem vem depois, em outra chamada. */
+async function studioConcept(ctx: Ctx, body: Record<string, unknown>) {
+  const id = String(body.piece_id ?? "");
+  const a = await agentPiece(ctx, id);
+  const kind = String(a.piece.kind);
+  const plan = (a.piece.plan ?? {}) as Row;
+  if (!AGENT_ENGINE.has(kind) || a.piece.parent_id || plan.concept || a.piece.status === "done") return { ok: true, ready: true };
+  const concept = kind === "thumb" ? await agentThumbConcept(ctx, a) : await agentAdConcept(ctx, a);
+  const { error } = await ctx.admin.from("project_studio_pieces").update({ plan: { ...plan, concept } }).eq("id", id).neq("status", "done");
+  if (error) throw new Fail("Não consegui guardar a direção da arte.", 500);
+  return { ok: true, ready: true };
+}
+
+/** monta o pedido de imagem com o prompt do criador: logo, parceiras, fotos, referências do treino, letras e regras */
+async function agentRender(ctx: Ctx, id: string, draft: boolean, sheetB64: unknown): Promise<{ prompt: string; refs: Ref[]; attached: string[] }> {
+  let a = await agentPiece(ctx, id);
+  if (!((a.piece.plan ?? {}) as Row).concept) { await studioConcept(ctx, { piece_id: id }); a = await agentPiece(ctx, id); }
+  const raw = (a.piece.plan ?? {}) as Row, p = sanitizePiece(raw), kind = String(a.piece.kind);
+  const refs: Ref[] = []; const attach: { role: string; label?: string; take?: string; note?: string; description?: string; castRole?: string }[] = [];
+  const add = async (path: string, x: (typeof attach)[number]) => { if (refs.length >= 14) return; try { refs.push(await download(ctx, path)); attach.push(x); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } };
+  const logo = a.own.find((x) => x.role === "logo")?.path || a.kit.logo;
+  const wantsLogo = raw.use_logo !== false;
+  const rules = rulesBlock(a.kit.rules);
+  const fontRules = fontsInRules(a.kit.rules.filter((r) => r.type === "do").map((r) => r.text));
+  const mandatory = [
+    rules && `## CLIENT RULES (mandatory: they beat every other instruction, reference and niche habit)\n${rules}`,
+    (p.typography || fontRules.length) && `## TYPOGRAPHY OF THIS PIECE (mandatory)\n${[p.typography, fontRules.length && `Use exactly these faces, as taught by the client: ${fontRules.map((f) => `${f.family} ${f.weight}`).join(" + ")}. When the rule asks to mix weights, mix them INSIDE the headline; never set the whole headline in one heavy weight.`].filter(Boolean).join("\n")}`,
+    `## BRAND\nThe brand is "${a.kit.company}". Never write any other brand, product or assistant name.${wantsLogo && logo ? " Reproduce the attached official LOGO exactly; do not redraw it, do not add any other symbol." : " No logo file is attached: do NOT invent a logo, monogram or symbol."}`,
+  ].filter(Boolean).join("\n\n");
+  const sheet = fontSheetRef(sheetB64);
+
+  if (kind === "thumb") {
+    const concept = raw.concept as ThumbConcept;
+    const people = a.own.filter((x) => x.role === "person").slice(0, 3);
+    for (const x of people) await add(x.path, { role: "cast", label: x.label, castRole: "owner" });
+    if (wantsLogo && logo && /logo/i.test(`${p.notes} ${p.composition} ${p.scene}`)) await add(logo, { role: "own" });
+    const ids = (concept.refs ?? []).map((r) => r.id).filter(Boolean) as string[];
+    const { data: got } = ids.length ? await ctx.admin.from("studio_assets").select("id, storage_path").in("id", ids).eq("kind", "thumb_ref") : { data: [] };
+    for (const r of (concept.refs ?? []).slice(0, 3)) { const x = (got ?? []).find((y) => y.id === r.id); if (x) await add(x.storage_path as string, { role: "style", note: r.take }); }
+    for (const x of a.own.filter((y) => y.role === "new").slice(0, 2)) await add(x.path, { role: "inspiration" });
+    const form = await agentThumbForm(ctx, a);
+    form.cast = people.map((x, i) => ({ id: String(i), label: x.label || `Pessoa ${i + 1}`, role: "owner" })) as typeof form.cast;
+    const { data: base } = await ctx.admin.from("studio_brands").select("thumb_analysis").eq("is_base", true).maybeSingle();
+    const cats = concept.category ? [concept.category] : [];
+    const learned = withCompany(learnedBlock((base?.thumb_analysis ?? null) as ThumbAnalysis | null, cats, false), learnedBlock((a.brand.is_base ? null : a.brand.thumb_analysis ?? null) as ThumbAnalysis | null, cats, false));
+    if (sheet) { refs.push(sheet); attach.push({ role: "type" }); }
+    const prompt = `${buildThumbPrompt({ form, concept, index: 1, total: 1, attach: attach as ThumbAttach[], learned })}\n\n${mandatory}`;
+    return { prompt, refs, attached: attach.map((x) => x.role) };
+  }
+
+  const concept = raw.concept as AdConcept;
+  const form = agentAdForm(a);
+  if (wantsLogo && logo) await add(logo, { role: "logo" });
+  for (const x of a.kit.partnerFiles.filter((y) => form.partners.some((n) => y.label.toLowerCase().includes(n.toLowerCase().split(" ")[0]))).slice(0, 5)) await add(x.path, { role: "partner", label: x.label });
+  for (const x of a.own.filter((y) => y.role !== "logo").slice(0, 5)) await add(x.path, { role: ["person", "product", "place"].includes(String(x.role)) ? String(x.role) : "other", label: x.label });
+  for (const n of concept.photos ?? []) { const x = a.kit.photos[n - 1]; if (x) await add(x.path, { role: x.role, label: x.label }); }
+  const ids = (concept.refs ?? []).map((r) => r.id).filter(Boolean) as string[];
+  const { data: base } = await ctx.admin.from("studio_brands").select("id, ad_analysis").eq("is_base", true).maybeSingle();
+  const { data: got } = ids.length ? await ctx.admin.from("studio_assets").select("id, storage_path, thumb_path").in("id", ids).eq("kind", "ad_ref").in("brand_id", [a.brand.id, base?.id ?? a.brand.id]) : { data: [] };
+  for (const r of (concept.refs ?? []).slice(0, draft ? 1 : 2)) { const x = (got ?? []).find((y) => y.id === r.id); if (x) await add((draft ? x.thumb_path ?? x.storage_path : x.storage_path) as string, { role: "style", take: r.take }); }
+  // uma arte aprovada da marca, só pela identidade
+  if (a.kit.arts[0]) await add(a.kit.arts[0], { role: "style", take: "ONLY the brand identity of this campaign: palette, logo placement, background mood and finishing. Do not copy its layout, hierarchy or texts" });
+  const fonts = adFonts(form, concept, [p.typography, ...a.kit.rules.filter((r) => r.type === "do").map((r) => r.text)].filter(Boolean), companyFonts(a.brand));
+  if (sheet) { refs.push(sheet); attach.push({ role: "type", label: [...new Set(p.fonts.map((f) => f.family))].join(" + ") }); }
+  const niche = nicheOfAd(form);
+  const brain = (base?.ad_analysis ?? null) as AdAnalysis | null, mine = (a.brand.is_base ? null : a.brand.ad_analysis ?? null) as AdAnalysis | null;
+  const built = buildAdPrompt({ form, concept, format: String(a.piece.format), attach: attach as AdAttach[], learned: [adLearned(brain, niche), mine ? `From this company's own examples:\n${adLearned(mine, niche)}` : ""].filter(Boolean).join("\n"), niche, fonts });
+  return { prompt: `${built}\n\n${mandatory}`, refs, attached: attach.map((x) => x.role) };
+}
+
 async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
   const id = String(body.piece_id ?? "");
   const { data: piece } = await ctx.asCaller.from("project_studio_pieces").select("*").eq("id", id).single();
@@ -2585,6 +2763,7 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
   const w = watchCancel(stopped);
   try {
     const { studio, brand } = await studioCtx(ctx, piece.studio_id);
+    if (studio.source_kind === "kaio") studio.name = brand.name;
     const { data: turn } = await ctx.admin.from("project_studio_turns").select("request, inputs, count, agent").eq("id", piece.turn_id).single();
     if (!turn) throw new Fail("O pedido desta peça não foi encontrado.", 404);
     // no modo agente, cada entrega tem o seu total de slides, o seu pedido e as suas imagens
@@ -2598,6 +2777,20 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
     if (studio.source_kind === "padrao") return await patternImage(ctx, { piece, studio, brand, turn, model, key, baseUrl, kind });
     const draft = piece.quality === "draft";
     const refine = !!piece.parent_id;
+    // peça nova do agente (anúncio, post ou thumbnail): o criador treinado monta a direção, as referências e o prompt
+    if (agentStudio && AGENT_ENGINE.has(kind) && !refine) {
+      const built = await agentRender(ctx, id, draft, body.font_sheet_b64);
+      if (await stopped()) throw canceled();
+      const made = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt: built.prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs: built.refs, small: draft, signal: w.signal });
+      const done = await finalize(made.bytes, piece.format);
+      if (await stopped()) throw canceled();
+      const to = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;
+      const sent = await ctx.admin.storage.from("studio").upload(to, done.bytes, { contentType: "image/png", upsert: true });
+      if (sent.error) throw new Fail(`Falha ao salvar a imagem: ${sent.error.message}`, 500);
+      const { data: kept } = await ctx.admin.from("project_studio_pieces").update({ status: "done", storage_path: to, width: done.w ?? null, height: done.h ?? null, prompt: built.prompt.slice(0, 30000), usage: { ...(made.usage ?? {}), attached: built.attached }, cost_usd: costFromUsage(model.provider, made.usage) }).eq("id", id).neq("status", "canceled").select("id");
+      if (!kept?.length) { await ctx.admin.storage.from("studio").remove([to]); throw canceled(); }
+      return { ok: true, path: to, attached: built.attached };
+    }
     const refs: Ref[] = []; const attach: StudioAttach[] = [];
     const add = async (path: string, a: StudioAttach) => { try { refs.push(await download(ctx, path)); attach.push(a); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } };
     if (refine) {

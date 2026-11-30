@@ -8,6 +8,7 @@ import { NODES, openNodes, route as routeSkills, systemPrompt, type BrainData } 
 import { STEP_LABEL, TOOLS, TRANSCRIBE_USD_MIN, UUID, clip, sanitizeAnswer, usageCost, type Answer, type ProposalPiece, type Row } from "../_shared/kaio.ts";
 import { CODES } from "../_shared/ad-skill.ts";
 import { codesIn } from "../_shared/ad-codes.ts";
+import { buildKit, fontsInRules, kitSummary, type Kit } from "../_shared/agent-kit.ts";
 import { transcribeAudio } from "../_shared/elements.ts";
 import { copied, publicError, UNAVAILABLE } from "../_shared/guard.ts";
 import { issueInMessage, watchProviders } from "../_shared/provider-watch.ts";
@@ -212,6 +213,26 @@ async function readCreation(ctx: Ctx, brands: Row[], kind: string, id: string) {
   return { facts: clip(JSON.stringify(facts), 7000), images: favorite.slice(0, 3).map((v) => String(v.storage_path)), brand: String(p.brand_id), name: String(facts.nome) };
 }
 
+/** tudo o que a pasta tem para uma arte: logo, cores, parceiras, artes aprovadas e as regras ensinadas */
+async function loadKit(ctx: Ctx, brand: Row, link: Row | null): Promise<Kit> {
+  const linked = link?.id && UUID.test(String(link.id)) ? String(link.id) : null;
+  const [logo, ads, studios, mem] = await Promise.all([
+    brand.logo_asset_id ? ctx.me.from("studio_assets").select("storage_path").eq("id", brand.logo_asset_id).eq("brand_id", brand.id).maybeSingle() : Promise.resolve({ data: null }),
+    ctx.me.from("ad_projects").select("id, name, form, inputs, created_at").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(8),
+    ctx.me.from("project_studios").select("id, name, source_id, refs, lessons, memory, updated_at").eq("brand_id", brand.id).neq("source_kind", "kaio").order("updated_at", { ascending: false }).limit(8),
+    ctx.me.from("kaio_memory").select("type, text, brand_id").order("created_at").limit(120),
+  ]);
+  const projects = (ads.data ?? []) as Row[];
+  if (linked && !projects.some((p) => p.id === linked)) { const { data } = await ctx.me.from("ad_projects").select("id, name, form, inputs, created_at").eq("id", linked).eq("brand_id", brand.id).maybeSingle(); if (data) projects.unshift(data); }
+  const ids = projects.map((p) => p.id);
+  const { data: arts } = ids.length ? await ctx.me.from("ad_versions").select("project_id, storage_path, favorite").in("project_id", ids).eq("status", "done").order("created_at", { ascending: false }).limit(60) : { data: [] };
+  const kit = buildKit({ brand, brandLogo: (logo.data as Row | null)?.storage_path, ads: projects, adArts: ((arts ?? []) as Row[]).map((a) => ({ project_id: a.project_id, path: a.storage_path, favorite: !!a.favorite })), studios: (studios.data ?? []) as Row[], linkedId: linked });
+  // a memória do próprio agente vem junto das regras dos Studios
+  for (const m of ((mem.data ?? []) as Row[]).filter((x) => !x.brand_id || x.brand_id === brand.id)) if (!kit.rules.some((r) => r.text.toLowerCase() === String(m.text).toLowerCase())) kit.rules.push({ type: m.type, text: clip(m.text, 240) });
+  kit.rules = kit.rules.slice(-50);
+  return kit;
+}
+
 // ───────────────────────────── imagens e arquivos para a IA olhar ─────────────────────────────
 type Part = Record<string, unknown>;
 const textPart = (text: string): Part => ({ type: "input_text", text });
@@ -343,6 +364,11 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
 
     // a mensagem de agora, com os anexos abertos
     const content: Part[] = [textPart(context)];
+    const kit = brand ? await loadKit(ctx, brand, o.chat.link as Row | null) : null;
+    if (kit) {
+      content.push(textPart(`# KIT DA PASTA ATUAL (o gerador recebe tudo isto; respeite nas propostas)\n${kitSummary(kit)}`));
+      if (kit.logo) { const img = await imagePart(ctx.admin, "studio", kit.logo); if (img) content.push(textPart("LOGO OFICIAL DA MARCA"), img); }
+    }
     // campanha vinculada: o agente entende o que foi feito antes
     const link = o.chat.link as Row | null;
     if (link?.id) {
@@ -526,7 +552,9 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
       const target = brands.find((b) => b.id === answer!.proposal!.brand_id) ?? brand;
       const { data: price } = await ctx.admin.rpc("kreator_pricing");
       const pieces = answer.proposal.pieces.map((p) => ({ ...p, cost: ctx.customer ? Number(price?.[p.quality] ?? 0) : 0 }));
-      proposal = { ...answer.proposal, brand_id: target?.id ?? "", brand_name: target?.name ?? "", pieces, total: pieces.reduce((n, p) => n + p.cost, 0), free: !ctx.customer, status: "open" };
+      const pack = target ? (target.id === brand?.id && kit ? kit : await loadKit(ctx, target, o.chat.link as Row | null)) : null;
+      const sends = pack ? { logo: pack.logo, logo_from: pack.logoFrom, rules: pack.rules.filter((r) => r.type !== "info").map((r) => r.text).slice(0, 8), partners: pack.partners.length, arts: pack.arts.length } : null;
+      proposal = { ...answer.proposal, brand_id: target?.id ?? "", brand_name: target?.name ?? "", pieces, total: pieces.reduce((n, p) => n + p.cost, 0), free: !ctx.customer, status: "open", sends };
     }
     // memória nova (sem repetir)
     let remembered: Row[] = [];
@@ -599,16 +627,16 @@ async function confirm(ctx: Ctx, body: Row) {
     const studios = (chat.studios ?? {}) as Record<string, string>;
     let studioId = studios[brand.id];
     if (studioId) { const { data: has } = await ctx.admin.from("project_studios").select("id").eq("id", studioId).eq("brand_id", brand.id).maybeSingle(); if (!has) studioId = ""; }
-    const { data: memory } = await ctx.me.from("kaio_memory").select("id, type, text, brand_id").order("created_at").limit(120);
-    const colors = (Array.isArray(brand.colors) ? brand.colors : []) as unknown[];
-    const about = { what: brand.name, colors, tone: brand.voice ?? "", notes: clip(chat.summary, 1500) };
-    const lessons = (memory ?? []).filter((m) => !m.brand_id || m.brand_id === brand.id).slice(-60).map((m) => ({ id: String(m.id).slice(0, 8), type: m.type, text: String(m.text).slice(0, 240) }));
+    const kit = await loadKit(ctx, brand, chat.link as Row | null);
+    const about = { what: brand.name, colors: kit.colors, tone: brand.voice ?? "", notes: clip(chat.summary, 1500) };
+    const lessons = kit.rules.map((r, i) => ({ id: `k${i}`, type: r.type, text: r.text }));
+    const taught = fontsInRules(kit.rules.filter((r) => r.type === "do").map((r) => r.text));
     if (!studioId) {
-      const { data: s, error } = await ctx.admin.from("project_studios").insert({ brand_id: brand.id, created_by: ctx.userId, name: `Kaio · ${clip(chat.title, 50)}`.slice(0, 60), source_kind: "kaio", memory: about, lessons, refs: [], learned: true, kind: "static", format: "4:5" }).select("id").single();
+      const { data: s, error } = await ctx.admin.from("project_studios").insert({ brand_id: brand.id, created_by: ctx.userId, name: clip(brand.name, 60) || "Marca", source_kind: "kaio", memory: about, lessons, refs: [], learned: true, kind: "static", format: "4:5" }).select("id").single();
       if (error || !s) throw new Fail(`Não consegui preparar o estúdio das imagens. ${error?.message ?? ""}`, 500);
       studioId = s.id;
       await ctx.admin.from("kaio_chats").update({ studios: { ...studios, [brand.id]: studioId }, brand_id: chat.brand_id ?? brand.id }).eq("id", chat.id);
-    } else await ctx.admin.from("project_studios").update({ memory: about, lessons }).eq("id", studioId);
+    } else await ctx.admin.from("project_studios").update({ memory: about, lessons, name: clip(brand.name, 60) || "Marca" }).eq("id", studioId);
 
     // as imagens citadas são copiadas para a pasta do estúdio (o gerador só lê arquivos da própria empresa)
     const { data: files } = await ctx.me.from("kaio_files").select("*").eq("chat_id", chat.id);
@@ -645,7 +673,11 @@ async function confirm(ctx: Ctx, body: Row) {
         const path = f ? await bring("kaio", f.path) : art ? await bring("studio", art.storage_path) : "";
         if (path) refs.push({ path, label: n, role: /logo/i.test(n) ? "logo" : "new" });
       }
-      if (p.logo && brand.logo_asset_id && !refs.some((r) => r.role === "logo")) { const logo = await asset(brand.logo_asset_id); const path = logo ? await bring("studio", logo.storage_path) : ""; if (path) refs.unshift({ path, role: "logo" }); }
+      // a logo: a que a pessoa anexou e a proposta apontou; senão a da pasta (identidade, campanha ou Studio)
+      const sent = p.logoRef ? (files ?? []).find((x) => x.label.toLowerCase() === p.logoRef && x.kind === "image") : null;
+      if (sent) { const path = await bring("kaio", sent.path); if (path) { const had = refs.findIndex((r) => r.label === sent.label); if (had >= 0) refs.splice(had, 1); refs.unshift({ path, label: sent.label, role: "logo" }); } }
+      const useLogo = p.kind === "photo" || p.kind === "thumb" ? p.logo : true;
+      if (useLogo && kit.logo && !refs.some((r) => r.role === "logo")) refs.unshift({ path: kit.logo, role: "logo" });
       for (const c of p.cast) { const who = await asset(c); const path = who ? await bring("studio", String(who.meta?.face_path || who.storage_path)) : ""; if (path) refs.push({ path, role: "person", label: clip(who!.label || who!.name, 60) }); }
       let parent: string | null = null;
       if (p.adjust) {
@@ -660,10 +692,12 @@ async function confirm(ctx: Ctx, body: Row) {
         tasks.push({ title: p.name, brief: clip([proposal.brief || proposal.title, p.kind === "carousel" ? "" : p.plan.notes].filter(Boolean).join(" — "), 700), kind: p.kind, format: p.format, quality: p.quality, count: 0, refs: [] });
       }
       tasks[task].count += 1;
-      rows.push({ studio_id: studioId, brand_id: brand.id, parent_id: parent, kind: p.kind, format: p.format, position: tasks[task].count, quality: p.quality, plan: p.plan, task, ref_paths: refs.length ? refs : null, _i: p.i });
+      // as letras ensinadas entram na amostra desenhada e valem sobre a escolha do momento
+      const fonts = p.kind === "photo" ? p.plan.fonts : [...taught, ...(p.plan.fonts ?? []).filter((f) => !taught.some((t) => t.family === f.family && t.weight === f.weight))].slice(0, 3);
+      rows.push({ studio_id: studioId, brand_id: brand.id, parent_id: parent, kind: p.kind, format: p.format, position: tasks[task].count, quality: p.quality, plan: { ...p.plan, fonts, use_logo: useLogo }, task, ref_paths: refs.length ? refs : null, _i: p.i });
     }
     const { data: turn, error } = await ctx.admin.from("project_studio_turns").insert({
-      studio_id: studioId, brand_id: brand.id, created_by: ctx.userId, request: clip(proposal.brief || proposal.title, 2000) || proposal.title, reply: "", kind: rows[0].kind, format: rows[0].format, count: rows.length, quality: rows[0].quality, inputs: [], agent: { tasks },
+      studio_id: studioId, brand_id: brand.id, created_by: ctx.userId, request: clip(proposal.brief || proposal.title, 2000) || proposal.title, reply: "", kind: rows[0].kind, format: rows[0].format, count: rows.length, quality: rows[0].quality, inputs: [], agent: { tasks, kit },
     }).select("id").single();
     if (error || !turn) throw new Fail("Não consegui preparar as imagens.", 500);
     made = turn.id;
