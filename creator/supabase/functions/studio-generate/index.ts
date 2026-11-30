@@ -2395,7 +2395,7 @@ async function studioLearn(ctx: Ctx, body: Record<string, unknown>) {
   const old = sanitizeMemory(studio.memory);
   const latest = [...new Set([arts[0], ...arts.slice().reverse()])].slice(0, 5).map((r) => r.path);
   const r = await studioStudy(ctx, studio.name, "static", { idea: old.summary, caption: "", slides: [], colors: old.colors }, latest);
-  const memory = sanitizeMemory({ ...r.memory, what: r.memory.what || old.what, facts: [...new Set([...old.facts, ...r.memory.facts])], avoid: [...new Set([...old.avoid, ...r.memory.avoid])] });
+  const memory = sanitizeMemory({ ...r.memory, notes: old.notes, what: r.memory.what || old.what, facts: [...new Set([...old.facts, ...r.memory.facts])], avoid: [...new Set([...old.avoid, ...r.memory.avoid])] });
   await ctx.admin.from("project_studios").update({ memory, learned: true }).eq("id", studio.id);
   return { ok: true, memory };
 }
@@ -2422,10 +2422,39 @@ function sentInputs(raw: unknown, brandId: string): StudioRef[] {
     .filter((x) => x.path.startsWith(`${brandId}/`) && !/(\.\.|\/\/|%|\\)/.test(x.path));
 }
 async function studioHistory(ctx: Ctx, studioId: string) {
-  const { data: turnRows } = await ctx.admin.from("project_studio_turns").select("id, request, reply").eq("studio_id", studioId).order("created_at", { ascending: false }).limit(6);
+  const { data: turnRows } = await ctx.admin.from("project_studio_turns").select("id, request, reply").eq("studio_id", studioId).order("created_at", { ascending: false }).limit(20);
   const turns = (turnRows ?? []) as Row[];
-  const { data: made } = turns.length ? await ctx.admin.from("project_studio_pieces").select("turn_id, plan").in("turn_id", turns.map((t) => t.id)).order("position") : { data: [] };
-  return turns.slice().reverse().map((t) => ({ request: clip(t.request, 500), reply: clip(t.reply, 300), pieces: ((made ?? []) as Row[]).filter((p) => p.turn_id === t.id).map((p) => { const x = sanitizePiece(p.plan); return [x.title, x.headline].filter(Boolean).join(": "); }).slice(0, 8) }));
+  // o que a pessoa tirou da memória não volta a ser lembrado
+  const { data: made } = turns.length ? await ctx.admin.from("project_studio_pieces").select("turn_id, plan, format, status, favorite").in("turn_id", turns.map((t) => t.id)).eq("forgotten", false).order("position").limit(400) : { data: [] };
+  return turns.slice().reverse().map((t, i) => ({
+    request: clip(t.request, i >= turns.length - 6 ? 700 : 240), reply: clip(t.reply, i >= turns.length - 6 ? 300 : 120),
+    pieces: ((made ?? []) as Row[]).filter((p) => p.turn_id === t.id).slice(0, 8).map((p) => { const x = sanitizePiece(p.plan); return [`${p.format} ${x.headline || x.title}`, x.layout && `layout: ${clip(x.layout, 110)}`, x.typography && `letras: ${clip(x.typography, 110)}`].filter(Boolean).join("; "); }),
+  }));
+}
+/** guarda o que a conversa ensinou: regras, resumo e imagens que a pessoa pediu para lembrar */
+async function studioRemember(ctx: Ctx, studio: Row, brandId: string, o: { remember: { type: "do" | "dont" | "info"; text: string }[]; memory?: string; learn?: { name: string; role: string; note: string }[]; sent?: StudioRef[] }) {
+  const { data: now } = await ctx.admin.from("project_studios").select("memory, lessons, refs").eq("id", studio.id).single();
+  const lessons = sanitizeLessons(now?.lessons);
+  const fresh = o.remember.filter((m) => !lessons.some((l) => l.text.toLowerCase() === m.text.toLowerCase())).map((m) => ({ id: crypto.randomUUID().slice(0, 8), ...m }));
+  const memory = sanitizeMemory(now?.memory);
+  if (o.memory) memory.notes = o.memory;
+  let refs = sanitizeRefs(now?.refs, brandId);
+  const saved: { path: string; role: string; note: string }[] = [];
+  for (const item of o.learn ?? []) {
+    const from = (o.sent ?? []).find((x) => x.label === item.name);
+    if (!from) continue;
+    const ext = (/\.(png|jpe?g|webp)$/i.exec(from.path)?.[1] ?? "png").toLowerCase();
+    const to = `${brandId}/studios/${studio.id}/r/l-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    const { error } = await ctx.admin.storage.from("studio").copy(from.path, to);
+    if (error) { console.error("memória: imagem", error.message); continue; }
+    refs.push({ path: to, role: item.role, label: item.name, ...(item.note ? { note: item.note } : {}) });
+    saved.push({ path: to, role: item.role, note: item.note });
+  }
+  // cheio: sai a arte aprovada mais antiga depois da primeira
+  while (refs.length > 24) { const i = refs.findIndex((r, k) => k > 0 && r.role === "art"); refs.splice(i > 0 ? i : 1, 1); }
+  const { error } = await ctx.admin.from("project_studios").update({ lessons: sanitizeLessons([...lessons, ...fresh]), memory, refs, updated_at: new Date().toISOString() }).eq("id", studio.id);
+  if (error) console.error("memória", error.message);
+  return { fresh, saved };
 }
 
 /** modo agente: entende o pedido inteiro, monta o plano e prepara todas as peças */
@@ -2450,9 +2479,10 @@ async function studioAgent(ctx: Ctx, body: Record<string, unknown>) {
   const content: unknown[] = [];
   const arts = refs.filter((r) => r.role === "art");
   for (const a of [...new Set([arts[0], ...arts.slice().reverse()].filter(Boolean))].slice(0, 3)) { try { content.push({ type: "text", text: "ARTE APROVADA" }, imgPart(await download(ctx, a.path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
+  for (const a of refs.filter((r) => r.role === "style").slice(-2)) { try { content.push({ type: "text", text: `ESTILO ENSINADO${a.note ? `: ${a.note}` : ""}` }, imgPart(await download(ctx, a.path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
   for (let i = 0; i < sent.length; i++) { try { content.push({ type: "text", text: `IMAGEM ENVIADA @${sent[i].label || i + 1}` }, imgPart(await download(ctx, sent[i].path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
   const user = [
-    memoryBlock(studio.name, memory, lessons),
+    memoryBlock(studio.name, memory, lessons, refs),
     history.length ? `# CONVERSA ATÉ AQUI (do mais antigo ao mais novo)\n${history.map((h) => `Cliente: ${h.request}\nVocê: ${h.reply}${h.pieces.length ? `\nPeças feitas: ${h.pieces.join(" | ")}` : ""}`).join("\n\n")}` : "",
     sent.length ? `# IMAGENS ENVIADAS AGORA (o pedido pode citar pelo nome com @)\n${sent.map((s, i) => `- @${s.label || i + 1}`).join("\n")}` : "",
     `# PEDIDO DE AGORA\n${request}`,
@@ -2467,23 +2497,22 @@ async function studioAgent(ctx: Ctx, body: Record<string, unknown>) {
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
   const known = numbersIn([request, ...memory.facts, memory.summary, ...lessons.map((l) => l.text), ...history.map((h) => `${h.request} ${h.pieces.join(" ")}`)].join(" "));
   const plan = sanitizeAgent(parsed, { known, names: sent.map((s) => s.label || ""), spec, defaultKind, allow4k });
-  if (!plan.tasks.length) throw new Fail("A IA não montou o plano. Conte com mais detalhes o que você quer.", 502);
+  if (!plan.tasks.length && (plan.intent === "create" || spec.length)) throw new Fail("A IA não montou o plano. Conte com mais detalhes o que você quer.", 502);
   if (await runCanceled(ctx, run)) throw canceled();
 
-  const fresh = plan.remember.filter((m) => !lessons.some((l) => l.text.toLowerCase() === m.text.toLowerCase())).map((m) => ({ id: crypto.randomUUID().slice(0, 8), ...m }));
-  const first = plan.tasks[0];
+  const { fresh, saved } = await studioRemember(ctx, studio, brand.id, { remember: plan.remember, memory: plan.memory, learn: plan.learn, sent });
+  const first = plan.tasks[0] ?? { kind: defaultKind, format: STUDIO_KINDS[defaultKind].formats[0], quality: "high" };
   const { data: turn, error } = await ctx.admin.from("project_studio_turns").insert({
     studio_id: studio.id, brand_id: brand.id, created_by: ctx.userId, request, reply: plan.reply, remembered: fresh, kind: first.kind, format: first.format, count: plan.total, quality: first.quality, inputs: sent,
-    agent: { tasks: plan.tasks.map(({ pieces: _p, ...t }) => t) },
+    agent: { tasks: plan.tasks.map(({ pieces: _p, ...t }) => t), saved },
   }).select("id").single();
   if (error || !turn) throw new Fail("Não consegui guardar o pedido.", 500);
   const rows = plan.tasks.flatMap((t, k) => {
     const mine = t.refs.length ? sent.filter((s) => t.refs.includes(s.label || "")).map((s) => ({ path: s.path, label: s.label })) : null;
     return t.pieces.map((p, i) => ({ studio_id: studio.id, turn_id: turn.id, brand_id: brand.id, kind: t.kind, format: t.format, position: i + 1, quality: t.quality, plan: p, task: k, ref_paths: mine }));
   });
-  const { data: pieces, error: pe } = await ctx.admin.from("project_studio_pieces").insert(rows).select("id, position, task, kind");
+  const { data: pieces, error: pe } = rows.length ? await ctx.admin.from("project_studio_pieces").insert(rows).select("id, position, task, kind") : { data: [], error: null };
   if (pe) { console.error("agente: peças", pe.message); await ctx.admin.from("project_studio_turns").delete().eq("id", turn.id); throw new Fail("Não consegui preparar as peças.", 500); }
-  await ctx.admin.from("project_studios").update({ lessons: sanitizeLessons([...lessons, ...fresh]), updated_at: new Date().toISOString() }).eq("id", studio.id);
   return { ok: true, turn_id: turn.id, reply: plan.reply, pieces: pieces ?? [] };
 }
 
@@ -2507,10 +2536,7 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
 
   const refs = sanitizeRefs(studio.refs, brand.id);
   const memory = sanitizeMemory(studio.memory), lessons = sanitizeLessons(studio.lessons);
-  const { data: turnRows } = await ctx.admin.from("project_studio_turns").select("id, request, reply").eq("studio_id", studio.id).order("created_at", { ascending: false }).limit(6);
-  const turns = (turnRows ?? []) as Row[];
-  const { data: made } = turns.length ? await ctx.admin.from("project_studio_pieces").select("turn_id, plan").in("turn_id", turns.map((t) => t.id)).order("position") : { data: [] };
-  const history = turns.slice().reverse().map((t) => ({ request: clip(t.request, 500), reply: clip(t.reply, 300), pieces: ((made ?? []) as Row[]).filter((p) => p.turn_id === t.id).map((p) => { const x = sanitizePiece(p.plan); return [x.title, x.headline].filter(Boolean).join(": "); }).slice(0, 8) }));
+  const history = await studioHistory(ctx, studio.id);
 
   const { data: base } = await ctx.admin.from("studio_brands").select("skill_doc, thumb_skill_doc, ad_skill_doc").eq("is_base", true).maybeSingle();
   const skill = choice.kind === "ad" ? [AD_SKILL, base?.ad_skill_doc].filter(Boolean).join("\n\n") : choice.kind === "thumb" ? base?.thumb_skill_doc : base?.skill_doc;
@@ -2520,7 +2546,7 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
   for (const a of look) { try { content.push({ type: "text", text: a.role === "parent" ? "PEÇA ATUAL" : "ARTE APROVADA" }, imgPart(await download(ctx, a.path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
   for (let i = 0; i < sent.length; i++) { try { content.push({ type: "text", text: `IMAGEM ENVIADA ${i + 1}` }, imgPart(await download(ctx, sent[i].path), "low")); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } }
   const targetPlan = target ? sanitizePiece(target.plan) : null;
-  const user = sayUser({ block: memoryBlock(studio.name, memory, lessons), history, request, target: targetPlan, attachments: sent.map((s) => s.label || "imagem nova"), kind: choice.kind, format: choice.format });
+  const user = sayUser({ block: memoryBlock(studio.name, memory, lessons, refs), history, request, target: targetPlan, attachments: sent.map((s) => s.label || "imagem nova"), kind: choice.kind, format: choice.format });
   // quem interrompeu enquanto as imagens eram abertas não chega a chamar a IA
   if (await runCanceled(ctx, run)) throw canceled();
   const w = watchCancel(() => runCanceled(ctx, run));
@@ -2535,7 +2561,7 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
   if (!r.pieces.length) throw new Fail("A IA não montou a peça. Conte com mais detalhes o que você quer.", 502);
 
   // preferências declaradas ficam aprendidas (a pessoa vê e pode apagar)
-  const fresh = r.remember.filter((m) => !lessons.some((l) => l.text.toLowerCase() === m.text.toLowerCase())).map((m) => ({ id: crypto.randomUUID().slice(0, 8), ...m }));
+  const { fresh } = await studioRemember(ctx, studio, brand.id, { remember: r.remember, memory: r.memory });
   const { data: turn, error } = await ctx.admin.from("project_studio_turns").insert({
     studio_id: studio.id, brand_id: brand.id, created_by: ctx.userId, request, reply: r.reply, remembered: fresh, kind: choice.kind, format: choice.format, count: r.pieces.length, quality, inputs: sent, target_id: target?.id ?? null,
   }).select("id").single();
@@ -2544,7 +2570,7 @@ async function studioSay(ctx: Ctx, body: Record<string, unknown>) {
     studio_id: studio.id, turn_id: turn.id, brand_id: brand.id, parent_id: target?.id ?? null, kind: choice.kind, format: choice.format, position: i + 1, quality, plan: p,
   }))).select("id, position");
   if (pe) { await ctx.admin.from("project_studio_turns").delete().eq("id", turn.id); throw new Fail("Não consegui preparar as peças.", 500); }
-  await ctx.admin.from("project_studios").update({ lessons: sanitizeLessons([...lessons, ...fresh]), ...(target ? {} : { kind: choice.kind, format: choice.format }), quality, updated_at: new Date().toISOString() }).eq("id", studio.id);
+  await ctx.admin.from("project_studios").update({ ...(target ? {} : { kind: choice.kind, format: choice.format }), quality, updated_at: new Date().toISOString() }).eq("id", studio.id);
   return { ok: true, turn_id: turn.id, reply: r.reply, pieces: pieces ?? [] };
 }
 
@@ -2585,14 +2611,19 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
     }
     const own = Array.isArray(piece.ref_paths) && piece.ref_paths.length ? piece.ref_paths : Array.isArray(turn.inputs) ? turn.inputs : [];
     const inputs: StudioRef[] = (own as Row[]).map((x: Row) => ({ path: String(x.path), role: "new", label: x.label ? String(x.label) : undefined })).filter((x: StudioRef) => x.path.startsWith(`${brand.id}/`));
-    for (const r of pickStudioRefs({ refs: sanitizeRefs(studio.refs, brand.id), inputs, quality: String(piece.quality), refine, hasBase: attach.length > 0 })) await add(r.path, { role: r.role, label: r.label });
+    const plan = sanitizePiece(piece.plan);
+    // peças antigas (sem direção de arte registrada) continuam levando a arte aprovada como modelo
+    const mode = (piece.plan as Row | null)?.ref_mode ? plan.ref_mode : "layout";
+    for (const r of pickStudioRefs({ refs: sanitizeRefs(studio.refs, brand.id), inputs, quality: String(piece.quality), refine, hasBase: attach.length > 0, mode })) await add(r.path, { role: r.role, label: r.label });
     if (!refs.length) throw new Fail("As artes deste Studio não foram encontradas.", 404);
     const prompt = buildStudioPrompt({
-      name: studio.name, memory: sanitizeMemory(studio.memory), lessons: sanitizeLessons(studio.lessons), piece: sanitizePiece(piece.plan), kind, format: piece.format,
+      name: studio.name, memory: sanitizeMemory(studio.memory), lessons: sanitizeLessons(studio.lessons), piece: { ...plan, ref_mode: mode as "identity" | "style" | "layout" }, kind, format: piece.format,
       position: piece.position, total: Number(task?.count ?? turn.count ?? 1), attach, request: clip(task ? String(task.brief || turn.request) : turn.request, 800), refine,
     });
     if (await stopped()) throw canceled();
-    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs, small: draft, signal: w.signal });
+    // a amostra desenhada com as fontes reais (feita na tela) vai por último, para o gerador copiar o desenho das letras
+    const sheet = plan.fonts.length ? fontSheetRef(body.font_sheet_b64) : null;
+    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt: sheet ? prompt + SHEET_NOTE : prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs: sheet ? [...refs, sheet] : refs, small: draft, signal: w.signal });
     const fin = await finalize(raw.bytes, piece.format);
     if (await stopped()) throw canceled();
     const path = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;

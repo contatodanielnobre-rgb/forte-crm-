@@ -14,7 +14,7 @@ export function clampBody(value: unknown, max = 24_000, depth = 0): unknown {
   if (typeof value === "string") return value.length > max ? value.slice(0, max) : value;
   if (depth > 6 || value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.slice(0, 400).map((v) => clampBody(v, max, depth + 1));
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, 200).map(([k, v]) => [k, k.endsWith("_b64") ? v : clampBody(v, max, depth + 1)]));
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, 200).map(([k, v]) => [k, k.endsWith("_b64") || k === "font_sheet" ? v : clampBody(v, max, depth + 1)]));
 }
 
 /** quando a conta no provedor está sem saldo ou com a chave recusada: o cliente só precisa saber que deve voltar depois */
