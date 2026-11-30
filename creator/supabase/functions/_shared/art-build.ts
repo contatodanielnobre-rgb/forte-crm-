@@ -17,6 +17,8 @@ export async function carouselStudio(o: {
   download: (path: string) => Promise<ArtImage>
   key: () => Promise<{ key: string; model: string }>
   timeoutMs?: number
+  /** fontes aprendidas na skill de tipografia */
+  type?: string
 }): Promise<Art | null> {
   const { admin, gen, brand, base } = o;
   const saved = await admin.from("studio_art").select("data").eq("generation_id", String(gen.id)).maybeSingle();
@@ -33,7 +35,7 @@ export async function carouselStudio(o: {
   const { key, model } = await o.key();
   const { data } = await chatJson({
     key, model, timeoutMs: o.timeoutMs ?? 40_000,
-    system: artSystem({ brandName: String(brand.name ?? ""), base: brand.is_base ? String(brand.skill_doc ?? "") : base?.skill_doc, brand: brand.is_base ? null : String(brand.skill_doc ?? ""), refs: seen.length }),
+    system: artSystem({ brandName: String(brand.name ?? ""), base: brand.is_base ? String(brand.skill_doc ?? "") : base?.skill_doc, brand: brand.is_base ? null : String(brand.skill_doc ?? ""), refs: seen.length }) + (o.type ? `${o.type}\nEm "fonts" use nomes dessas fontes quando a marca não tiver as dela.` : ""),
     parts: [
       { type: "text", text: artUser({ request: String(gen.input_text ?? ""), slides: ((slides ?? []) as Record<string, unknown>[]).map((s) => ({ idx: Number(s.slide_index), role: s.role as string, text: s.slide_text as string, notes: s.slide_notes as string })) }) },
       ...seen.flatMap((x, i) => [{ type: "text", text: `Referência ${i + 1}:` }, visionPart(x.ref)]),

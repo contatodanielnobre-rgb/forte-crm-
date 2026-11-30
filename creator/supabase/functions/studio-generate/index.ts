@@ -24,6 +24,7 @@
 // Provedores: openai, google (Nano Banana / Imagen), fal, ideogram, stability, recraft e custom (compatível com OpenAI).
 // As chaves vêm de studio_provider_keys (nunca passam pelo navegador).
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { TYPE_KINDS, TYPE_SKILL, computeTypeProfile, nicheName, sanitizeTypeReads, typeBlock, typeReadPrompt, type TypeProfile, type TypeRead } from "../_shared/typography.ts";
 import { companyFonts } from "../_shared/ad-fonts.ts";
 import { BRANDING_OBSERVE_SYSTEM, BRANDING_SYNTH_SYSTEM, brandingObservePrompt, brandingSynthUser, compileBrandingSkill, pickBrandingRefs, sanitizeBrandingAnalysis, sanitizeBrandingObs, type BrandingObs } from "../_shared/branding-train.ts";
 import { TRAIN_AGENT_SYSTEM, TRAIN_VISION_PROMPT, TRAIN_VISION_SYSTEM, enhanceSystem, ideateSystem, ideateUser, planSystem, trainAgentUser, buildPrompt, buildEditPrompt, brandBuilderSystem, brandBuilderUser, sanitizeSlides, READ_TEXT_PROMPT, READ_TEXT_SYSTEM, STYLE_VISION_SYSTEM, styleVisionPrompt, type AgentNotes, type VisualStyle } from "../_shared/prompts.ts";
@@ -313,7 +314,7 @@ Deno.serve(async (req) => {
 
 // ---------- Kriar AI: permissões e créditos do cliente ----------
 /** Treinar as ferramentas é só dos administradores: o cliente usa o que foi treinado. */
-const ADMIN_ONLY = new Set(["train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train", "brand_observe", "brand_train"]);
+const ADMIN_ONLY = new Set(["type_read", "type_verify", "type_profile", "train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train", "brand_observe", "brand_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
 const TEXT_ACTIONS = new Set(["thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
 const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
@@ -351,7 +352,7 @@ async function chargedQuality(ctx: Ctx, action: string, body: Record<string, unk
 }
 
 /** treinos que o cliente (plano Studio e acima) pode fazer na PRÓPRIA empresa; o treino geral continua só da equipe */
-const OWN_TRAINING = new Set(["logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "ad_observe", "ad_train", "brand_observe", "brand_train"]);
+const OWN_TRAINING = new Set(["type_read", "type_verify", "type_profile", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "ad_observe", "ad_train", "brand_observe", "brand_train"]);
 async function ownTraining(ctx: Ctx, action: string, body: Record<string, unknown>) {
   let brandId = String(body.brand_id ?? "");
   if (action === "layout_observe") brandId = String((await ctx.admin.from("layout_sites").select("brand_id").eq("id", String(body.site_id ?? "")).maybeSingle()).data?.brand_id ?? "");
@@ -486,6 +487,9 @@ async function route(ctx: Ctx, action: string, body: Record<string, unknown>): P
     if (action === "logo_inspect") return await logoInspect(ctx, body);
     if (action === "logo_branding_plan") return await logoBrandingPlan(ctx, body);
     if (action === "logo_branding_image") return await logoBrandingImage(ctx, body);
+    if (action === "type_read") return await typeRead(ctx, body);
+    if (action === "type_verify") return await typeVerify(ctx, body);
+    if (action === "type_profile") return await typeProfile(ctx, body);
     if (action === "brand_observe") return await brandObserve(ctx, body);
     if (action === "brand_train") return await brandTrain(ctx, body);
     if (action === "thumb_observe") return await thumbObserve(ctx, body);
@@ -640,7 +644,10 @@ async function prepareArt(ctx: Ctx, body: Record<string, unknown>) {
   const { data: base } = await ctx.admin.from("studio_brands").select("id, skill_doc").eq("is_base", true).maybeSingle();
   try {
     // a ficha fica só no servidor: quem pede recebe apenas "pronta" ou não
-    return { ready: !!(await carouselStudio({ admin: ctx.admin, gen, brand, base, download: (path) => download(ctx, path), key: () => textKey(ctx), timeoutMs: 100_000 })) };
+    const type = await typeContext(ctx, brand.id, "reference", [nicheFor(String(brand.segment ?? ""), String(brand.name ?? ""))]);
+    const art = await carouselStudio({ admin: ctx.admin, gen, brand, base, download: (path) => download(ctx, path), key: () => textKey(ctx), timeoutMs: 100_000, type });
+    // só os nomes das fontes voltam para a tela (ela desenha a amostra das letras); o resto da ficha fica no servidor
+    return { ready: !!art, fonts: art?.fonts ?? null };
   } catch (e) {
     // sem a ficha a geração segue como antes (nunca trava por causa dela)
     console.warn("ficha do carrossel", e instanceof Error ? e.message : String(e));
@@ -730,6 +737,8 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
       });
     if (!isEdit && img.prompt && img.prompt.trim() && img.prompt !== img.slide_text && !img.prompt.includes("# TAREFA")) prompt += `\n\nInstrução adicional do usuário: ${img.prompt}`;
     if (art) prompt += `\n\n${artBlock(art, img.slide_index, { hasCast, hasStyleRefs })}`;
+    const sheet = isEdit || !caps.refs ? null : fontSheetRef(body.font_sheet);
+    if (sheet) { refs.push(sheet); prompt += SHEET_NOTE; }
 
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: gen.aspect, quality: String(body.quality ?? gen.quality), refs, edit });
     const fin = await finalize(raw.bytes, gen.aspect);
@@ -760,7 +769,7 @@ async function plan(ctx: Ctx, body: Record<string, unknown>) {
   const { key, model } = await textKey(ctx);
   const brandId = String(body.brand_id ?? "");
   const { data: brand } = await ctx.asCaller.from("studio_brands").select("name, skill_doc, hashtags, cta").eq("id", brandId).single();
-  const sys = planSystem({ brandName: brand?.name ?? "", brandDoc: brand?.skill_doc, kind: String(body.kind ?? "carousel"), count: Number(body.count ?? 0), preset: (body.preset as string) ?? null, cta: brand?.cta, hashtags: brand?.hashtags });
+  const sys = planSystem({ brandName: brand?.name ?? "", brandDoc: brand?.skill_doc, kind: String(body.kind ?? "carousel"), count: Number(body.count ?? 0), preset: (body.preset as string) ?? null, cta: brand?.cta, hashtags: brand?.hashtags }) + await typeContext(ctx, brandId, "reference");
   const out = await chat(key, model, sys, String(body.text ?? ""), true);
   const parsed = JSON.parse(out);
   return { ok: true, slides: parsed.slides ?? [], caption: parsed.caption ?? "", hashtags: parsed.hashtags ?? [] };
@@ -835,7 +844,7 @@ async function ideate(ctx: Ctx, body: Record<string, unknown>) {
     cta: brand.cta, hashtags: brand.hashtags ?? [], refine, fonts, styleVisuals: s.style_visuals,
     visualStyle: (["solido", "humanizado"].includes(String(body.visual_style)) ? String(body.visual_style) : null) as VisualStyle,
     cast, logoNote: body.logo_note ? String(body.logo_note) : null, competitor: compImgs.length ? { intensity: Number(comp?.intensity ?? 50), n: compImgs.length } : null,
-  });
+  }) + await typeContext(ctx, brandId, "reference");
   const userText = ideateUser({ idea, previous: body.previous, feedback: body.feedback ? String(body.feedback) : undefined });
   const user: unknown = compImgs.length ? [{ type: "text", text: userText }, ...compImgs] : userText;
   const out = await chat(key, model, sys, user, true);
@@ -1105,7 +1114,8 @@ async function logoIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const imgs: unknown[] = [];
   for (const i of inputs) { try { imgs.push(imgPart(await download(ctx, i.path))); } catch { /* arquivo sumiu */ } }
   const refine = body.feedback ? { previous: body.previous ?? {}, feedback: String(body.feedback) } : null;
-  const sys = logoIdeateSystem({ baseDoc: base?.logo_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.logo_skill_doc, extra: noteOf(s, "logo_rules"), count });
+  const learnedType = await typeContext(ctx, brand.id, "logo_ref", [nicheFor(form.segment, form.company)]);
+  const sys = logoIdeateSystem({ baseDoc: base?.logo_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.logo_skill_doc, extra: noteOf(s, "logo_rules"), count }) + (learnedType ? `${learnedType}\nNo campo "typography" de cada conceito escreva primeiro o nome da fonte (ex.: "Fonte Manrope 700, ...").` : "");
   const userText = logoIdeateUser({ form, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine, count, usedConcepts: Array.isArray(body.used) ? (body.used as unknown[]).map(String).slice(0, 16) : [] });
   // referências visuais do treino: a IA VÊ logos reais (variadas, sem repetir as usadas há pouco) e escolhe o que emular em cada conceito
   const { data: pool } = await ctx.admin.from("studio_assets").select("id, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "logo_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
@@ -1188,7 +1198,9 @@ async function logoImage(ctx: Ctx, body: Record<string, unknown>) {
     const prompt = ver.parent_id && ver.feedback
       ? buildLogoRefinePrompt({ form, feedback: ver.feedback, attach })
       : buildLogoPrompt({ form, concept: concept as never, index: Number(concept.index ?? ver.number ?? 1), total: Math.max(total, 1), analysis, attach, positioning: project.positioning ?? undefined });
-    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: "1:1", quality: String(body.quality ?? project.quality ?? "medium"), refs });
+    const sheet = model.capabilities?.refs && !(ver.parent_id && ver.feedback) ? fontSheetRef(body.font_sheet) : null;
+    if (sheet) refs.push(sheet);
+    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt: sheet ? prompt + SHEET_NOTE : prompt, aspect: "1:1", quality: String(body.quality ?? project.quality ?? "medium"), refs });
     const fin = await finalize(raw.bytes, "1:1", { flatten: true });
     const path = `${brand.id}/logos/${project.id}/${ver.id}.png`;
     const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
@@ -1214,6 +1226,76 @@ async function logoInspect(ctx: Ctx, body: Record<string, unknown>) {
   await ctx.admin.from("logo_projects").update({ inspect }).eq("id", ver.project_id);
   return { ok: true, inspect, model };
 }
+
+// ---------- skill de tipografia ----------
+const SHEET_NOTE = "\n\n# AMOSTRA DE LETRAS\nA ÚLTIMA imagem anexada é uma amostra desenhada com as fontes reais deste trabalho. Escreva as palavras com exatamente essas formas de letra (mesma família, peso, curvas e terminais). Ela é só amostra: não copie o fundo, o layout, as palavras de exemplo nem o alfabeto.";
+/** a amostra de letras desenhada no navegador (data URL), já conferida */
+function fontSheetRef(raw: unknown): Ref | null {
+  const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(raw ?? ""));
+  return m && m[2].length < 2_500_000 ? { name: `fontes.${m[1] === "jpeg" ? "jpg" : m[1]}`, mime: `image/${m[1]}`, bytes: b64ToBytes(m[2]) } : null;
+}
+async function typeFolder(ctx: Ctx, body: Record<string, unknown>) {
+  const brandId = String(body.brand_id ?? "");
+  const { data: brand } = await ctx.asCaller.from("studio_brands").select("id, is_base").eq("id", brandId).single();
+  if (!brand) throw new Fail("Pasta não encontrada.", 404);
+  const kind = String(body.kind ?? "");
+  return { brandId, kind: Object.hasOwn(TYPE_KINDS, kind) ? kind : "" };
+}
+/** a IA de visão lê as letras de até 6 imagens (por link direto no armazenamento, sem carregá-las aqui) */
+async function typeRead(ctx: Ctx, body: Record<string, unknown>) {
+  const { brandId, kind } = await typeFolder(ctx, body);
+  if (!kind) throw new Fail("Tipo de treino inválido.", 400);
+  const ids = (Array.isArray(body.asset_ids) ? body.asset_ids : []).map(String).slice(0, 6);
+  const { data: assets } = await ctx.admin.from("studio_assets").select("id, storage_path").eq("brand_id", brandId).eq("kind", kind).in("id", ids);
+  const list = assets ?? [];
+  if (!list.length) throw new Fail("Nenhuma imagem para ler.", 400);
+  const content: unknown[] = [{ type: "text", text: typeReadPrompt(list.length, kind) }];
+  for (const a of list) {
+    const { data } = await ctx.admin.storage.from("studio").createSignedUrl(a.storage_path, 600);
+    if (!data?.signedUrl) throw new Fail("Não consegui abrir uma das imagens.", 404);
+    content.push({ type: "image_url", image_url: { url: data.signedUrl, detail: "high" } });
+  }
+  const { key, model } = await textKey(ctx);
+  let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, TYPE_SKILL, content, true)); } catch (e) { if (e instanceof Fail) throw e; throw new Fail("A IA devolveu a leitura fora do formato. Tente de novo.", 502); }
+  const reads = sanitizeTypeReads(parsed, list.length);
+  for (let i = 0; i < reads.length; i++) await ctx.admin.from("studio_assets").update({ type_read: reads[i] }).eq("id", list[i].id);
+  return { ok: true, reads: reads.map((r, i) => ({ id: list[i].id, ...r })) };
+}
+/** o resultado da conferência pela folha de fontes (o leitor de fontes) entra na leitura da imagem */
+async function typeVerify(ctx: Ctx, body: Record<string, unknown>) {
+  const { brandId } = await typeFolder(ctx, body);
+  const m = (body.match ?? {}) as Record<string, unknown>;
+  const family = String(m.family ?? "").slice(0, 50);
+  const { data: a } = await ctx.admin.from("studio_assets").select("id, type_read").eq("brand_id", brandId).eq("id", String(body.asset_id ?? "")).maybeSingle();
+  if (!a?.type_read || !/^[A-Za-z0-9][A-Za-z0-9 ]{1,40}$/.test(family)) return { ok: false };
+  await ctx.admin.from("studio_assets").update({ type_read: { ...(a.type_read as Record<string, unknown>), verified: { family, weight: Number(m.weight) || 400, confidence: Math.max(0, Math.min(1, Number(m.confidence) || 0)) } } }).eq("id", a.id);
+  return { ok: true };
+}
+/** resume as leituras da pasta por categoria */
+async function typeProfile(ctx: Ctx, body: Record<string, unknown>) {
+  const { brandId, kind } = await typeFolder(ctx, body);
+  if (!kind) throw new Fail("Tipo de treino inválido.", 400);
+  const rows = await allRows<{ tags: string[] | null; type_read: TypeRead | null; site_id: string | null }>((a, b) => ctx.admin.from("studio_assets").select("tags, type_read, site_id").eq("brand_id", brandId).eq("kind", kind).not("type_read", "is", null).order("created_at", { ascending: false }).order("id").range(a, b));
+  const sites = new Map<string, string[]>();
+  if (kind === "site_ref") {
+    const list = await allRows<{ id: string; categories: string[] | null }>((a, b) => ctx.admin.from("layout_sites").select("id, categories").eq("brand_id", brandId).order("id").range(a, b));
+    for (const x of list) sites.set(x.id, x.categories ?? []);
+  }
+  const profile = computeTypeProfile(rows.map((r) => ({ read: r.type_read!, categories: kind === "site_ref" ? sites.get(r.site_id ?? "") ?? [] : kind === "thumb_ref" || kind === "ad_ref" ? (r.tags ?? []).filter((t) => t !== "evitar") : [] })));
+  const { data: b } = await ctx.admin.from("studio_brands").select("type_profile").eq("id", brandId).single();
+  await ctx.admin.from("studio_brands").update({ type_profile: { ...((b?.type_profile ?? {}) as Record<string, unknown>), [kind]: profile } }).eq("id", brandId);
+  return { ok: true, read: rows.length, categories: Object.keys(profile).length };
+}
+/** o que os criadores recebem: fontes aprendidas no cérebro e na empresa, para as categorias do pedido */
+async function typeContext(ctx: Ctx, brandId: string, kind: string, categories: string[] = []) {
+  const { data } = await ctx.admin.from("studio_brands").select("id, is_base, type_profile").or(`is_base.is.true,id.eq.${brandId}`);
+  const of = (x?: { type_profile?: unknown }) => ((x?.type_profile ?? {}) as Record<string, TypeProfile>)[kind] ?? null;
+  const base = (data ?? []).find((b) => b.is_base), own = (data ?? []).find((b) => b.id === brandId && !b.is_base);
+  const named = (id: string) => THUMB_CATEGORIES.find((c) => c.id === id)?.label ?? LAYOUT_CATEGORIES.find((c) => c.id === id)?.label ?? nicheName(id);
+  const text = typeBlock(of(base), of(own), categories.filter(Boolean), named);
+  return text ? `\n\n${text}` : "";
+}
+const nicheFor = (segment: string, company: string) => nicheOfAd({ codes: [], segment, company } as unknown as Parameters<typeof nicheOfAd>[0]);
 
 // ---------- treino de branding ----------
 async function brandObserve(ctx: Ctx, body: Record<string, unknown>) {
@@ -1270,7 +1352,8 @@ async function logoBrandingPlan(ctx: Ctx, body: Record<string, unknown>) {
   const count = Math.max(4, Math.min(16, Number(body.count) || 12));
   const palette = (Array.isArray(body.palette) ? body.palette : form.colors).map(String).slice(0, 6);
   const training = await brandingTraining(ctx, project.brand_id);
-  const out = await chat(key, model, brandingPlanSystem({ extra: noteOf(s, "branding_rules"), count }) + (training.doc ? `\n\n# TREINAMENTO (aprendido com peças reais; siga o nível e o estilo nas cenas)\n${training.doc}` : ""), brandingPlanUser({ form, inspect: project.inspect, palette, count }), true);
+  const learnedType = await typeContext(ctx, project.brand_id, "brand_ref", [nicheFor(form.segment, form.company)]);
+  const out = await chat(key, model, brandingPlanSystem({ extra: noteOf(s, "branding_rules"), count }) + learnedType + (training.doc ? `\n\n# TREINAMENTO (aprendido com peças reais; siga o nível e o estilo nas cenas)\n${training.doc}` : ""), brandingPlanUser({ form, inspect: project.inspect, palette, count }), true);
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { parsed = {}; }
   return { ok: true, model, ...sanitizeScenes(parsed, count, defaultScenes(form.segment, form.offer, count)) };
 }
@@ -1444,7 +1527,8 @@ async function thumbIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const refine = body.feedback ? { previous: body.previous ?? {}, feedback: String(body.feedback) } : null;
   const fonts: Record<string, FontProfile> = { ...((base?.thumb_analysis as ThumbAnalysis | null)?.fonts ?? {}) };
   for (const [k, v] of Object.entries((brand.thumb_analysis as ThumbAnalysis | null)?.fonts ?? {})) if (hasLearned({ [k]: v }, k) || !fonts[k]) fonts[k] = v;
-  const sys = thumbIdeateSystem({ baseDoc: base?.thumb_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.thumb_skill_doc, extra: noteOf(s, "thumb_rules"), count, categories: form.categories, fonts });
+  const learnedType = await typeContext(ctx, brand.id, "thumb_ref", form.categories);
+  const sys = thumbIdeateSystem({ baseDoc: base?.thumb_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.thumb_skill_doc, extra: noteOf(s, "thumb_rules"), count, categories: form.categories, fonts }) + learnedType;
   const isCat = (t: string) => THUMB_CATEGORIES.some((c) => c.id === t);
   const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "thumb_ref").not("meta", "is", null).order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(500);
   const items = (pool ?? []).map((a) => ({ id: a.id as string, tags: ((a.tags ?? []) as string[]).filter(isCat), favorite: !!a.favorite, obs: a.meta as ThumbObs, storage_path: a.storage_path as string, thumb_path: a.thumb_path as string | null }));
@@ -1670,7 +1754,8 @@ async function layoutPlanAction(ctx: Ctx, body: Record<string, unknown>) {
   const isCat = (t: string) => LAYOUT_CATEGORIES.some((c) => c.id === t);
   const exemplars = layoutExemplarsBlock((pool ?? []).map((x) => ({ obs: x.observation as LayoutObs, name: x.name as string, tags: ((x.categories ?? []) as string[]).filter(isCat) })), form.categories);
   const refine = body.feedback ? { previous: body.previous ?? project.plan ?? {}, feedback: String(body.feedback) } : null;
-  const sys = layoutPlanSystem({ baseDoc: base?.layout_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.layout_skill_doc, extra: noteOf(s, "layout_rules"), categories: form.categories, exemplars: [exemplars, layoutFontsBlock((pool ?? []).map((x) => ({ obs: x.observation as LayoutObs, tags: ((x.categories ?? []) as string[]).filter(isCat) })), form.categories, (id) => LAYOUT_CATEGORIES.find((c) => c.id === id)?.label ?? id)].filter(Boolean).join(NL2) });
+  const learnedType = await typeContext(ctx, brand.id, "site_ref", form.categories);
+  const sys = layoutPlanSystem({ baseDoc: base?.layout_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.layout_skill_doc, extra: noteOf(s, "layout_rules"), categories: form.categories, exemplars: [exemplars, layoutFontsBlock((pool ?? []).map((x) => ({ obs: x.observation as LayoutObs, tags: ((x.categories ?? []) as string[]).filter(isCat) })), form.categories, (id) => LAYOUT_CATEGORIES.find((c) => c.id === id)?.label ?? id)].filter(Boolean).join(NL2) }) + learnedType;
   const userText = layoutPlanUser({ form, analysis: project.analysis as LayoutSiteAnalysis | null, sites, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine });
   const out = await chat(key, model, sys, imgs.length ? [{ type: "text", text: userText }, ...imgs] : userText, true);
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu um plano fora do formato. Tente de novo.", 502); }
@@ -1891,7 +1976,8 @@ async function adPlan(ctx: Ctx, body: Record<string, unknown>) {
   const user = adPlanUser({ form, photos: photos.map((p, i) => ({ n: i + 1, role: p.role, label: p.label ?? "" })), site: research.site, research: research.text, used, feedback: body.feedback ? clip(String(body.feedback), 1200) : null, refs: cands.length, docs, hasLogo });
   const house = companyFonts(brand);
   const houseLine = house.title || house.body ? `\n\n# FONTES CADASTRADAS DA EMPRESA (use-as em "type", a menos que o pedido peça outra): títulos ${house.title || "a critério"}; texto ${house.body || "a critério"}` : "";
-  const content = [{ type: "text", text: user + houseLine + (texts.length ? `\n\n# CONTEÚDO DOS DOCUMENTOS\n${texts.join("\n\n")}` : "") }, ...parts];
+  const learnedType = await typeContext(ctx, brand.id, "ad_ref", [niche]);
+  const content = [{ type: "text", text: user + houseLine + learnedType + (texts.length ? `\n\n# CONTEÚDO DOS DOCUMENTOS\n${texts.join("\n\n")}` : "") }, ...parts];
   const out = await chat(key, model, sys, content, true);
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
   const r = sanitizeAdConcepts(parsed, { count, form, photos: photos.length, refs: cands.length, strictNumbers: !inputs.some((i) => i.role === "doc"), extraText: used.join(" ") + " " + String(body.feedback ?? ""), fonts: house });
