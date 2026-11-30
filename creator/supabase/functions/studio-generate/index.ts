@@ -349,7 +349,25 @@ async function chargedQuality(ctx: Ctx, action: string, body: Record<string, unk
   return QUALITIES.includes(q) ? q : "high";
 }
 
+/** treinos que o cliente (plano Studio e acima) pode fazer na PRÓPRIA empresa; o treino geral continua só da equipe */
+const OWN_TRAINING = new Set(["logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "ad_observe", "ad_train", "brand_observe", "brand_train"]);
+async function ownTraining(ctx: Ctx, action: string, body: Record<string, unknown>) {
+  let brandId = String(body.brand_id ?? "");
+  if (action === "layout_observe") brandId = String((await ctx.admin.from("layout_sites").select("brand_id").eq("id", String(body.site_id ?? "")).maybeSingle()).data?.brand_id ?? "");
+  const { data: brand } = await ctx.admin.from("studio_brands").select("id, owner_id, is_base").eq("id", brandId || "00000000-0000-0000-0000-000000000000").maybeSingle();
+  if (!brand || brand.is_base || brand.owner_id !== ctx.userId) throw new Fail("Você só pode treinar as suas próprias empresas.", 403, "admin_only");
+  const { data: level, error } = await ctx.admin.rpc("kreator_share_level", { p_user: ctx.userId });
+  if (error) throw new Fail("Não consegui conferir o seu plano. Tente de novo.", 500);
+  if (Number(level ?? 0) < 2) throw new Fail("O treino da empresa é liberado a partir do plano Studio.", 403, "plan_locked");
+  const { data: ok } = await ctx.admin.rpc("kreator_training_call", { p_user: ctx.userId });
+  if (ok !== true) throw new Fail("Você chegou ao limite de análises de treino destes 30 dias. Tente de novo mais para a frente.", 429, "slow_down");
+  const out = await route(ctx, action, body) as Record<string, unknown>;
+  if (out && typeof out === "object") { delete out.debug; delete out.doc; await keepSecrets(ctx, action, out); }
+  return out;
+}
+
 async function customerCall(ctx: Ctx, action: string, body: Record<string, unknown>) {
+  if (OWN_TRAINING.has(action)) return await ownTraining(ctx, action, body);
   if (ADMIN_ONLY.has(action)) throw new Fail("O treinamento das ferramentas é exclusivo dos administradores do Kriar AI.", 403, "admin_only");
   const isImage = Object.hasOwn(IMAGE_ROWS, action);
   const isText = TEXT_ACTIONS.has(action);
@@ -1160,7 +1178,10 @@ async function logoImage(ctx: Ctx, body: Record<string, unknown>) {
       const inputs = ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 4);
       for (const i of inputs) { try { refs.push(await download(ctx, i.path)); attach.push({ role: (["competitor", "attempt", "inspiration"].includes(i.role) ? i.role : "inspiration") as LogoAttach["role"], note: i.note }); } catch { /* arquivo sumiu */ } }
     }
-    const analysis = (brand.logo_analysis ?? base?.logo_analysis ?? null) as LogoAnalysis | null;
+    // o cérebro continua valendo por trás; o treino da empresa entra por cima dele
+    const brain = (base?.logo_analysis ?? null) as LogoAnalysis | null, mine = (brand.is_base ? null : brand.logo_analysis ?? null) as LogoAnalysis | null;
+    const both = (a?: string, b?: string) => [a, b && b !== a ? `Desta empresa: ${b}` : ""].filter(Boolean).join(" ");
+    const analysis = (brain && mine ? { ...brain, quality_bar: both(brain.quality_bar, mine.quality_bar), craft: both(brain.craft, mine.craft), symbol_language: both(brain.symbol_language, mine.symbol_language), typography: both(brain.typography, mine.typography), dont: [...(brain.dont ?? []), ...(mine.dont ?? [])] } : mine ?? brain ?? brand.logo_analysis ?? null) as LogoAnalysis | null;
     const concept = (ver.concept ?? {}) as Record<string, unknown>;
     const total = Number((await ctx.admin.from("logo_versions").select("id", { count: "exact", head: true }).eq("project_id", project.id).is("parent_id", null)).count ?? 1);
     const prompt = ver.parent_id && ver.feedback
@@ -1938,11 +1959,12 @@ async function adImage(ctx: Ctx, body: Record<string, unknown>) {
       }
     }
     const niche = nicheOfAd(form);
-    const analysis = ((brand.is_base ? null : brand.ad_analysis) ?? base?.ad_analysis ?? brand.ad_analysis ?? null) as AdAnalysis | null;
+    const brain = (base?.ad_analysis ?? (brand.is_base ? brand.ad_analysis : null) ?? null) as AdAnalysis | null;
+    const mine = (brand.is_base ? null : brand.ad_analysis ?? null) as AdAnalysis | null;
     const prompt = mode === "format" ? buildAdAdaptPrompt({ form, concept, format, attach, fonts })
       : mode === "hd" ? buildAdUpscalePrompt({ form, concept, format, attach, fonts })
       : mode === "refine" ? buildAdRefinePrompt({ form, concept, format, feedback: String(ver.feedback ?? ""), attach, fonts, earlier: feedbacks.slice(0, -1), adjust })
-      : buildAdPrompt({ form, concept, format, attach, learned: adLearned(analysis, niche), niche, fonts });
+      : buildAdPrompt({ form, concept, format, attach, learned: [adLearned(brain, niche), mine ? `From this company's own examples:\n${adLearned(mine, niche)}` : ""].filter(Boolean).join("\n"), niche, fonts });
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: format, quality: draft ? "low" : String(ver.quality ?? "high"), refs, mask, small: draft });
     const fin = await finalize(raw.bytes, format);
     const path = `${brand.id}/ads/${project.id}/${ver.id}.png`;
