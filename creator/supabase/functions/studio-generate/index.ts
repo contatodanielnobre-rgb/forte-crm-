@@ -2600,7 +2600,8 @@ function agentAdForm(a: AgentPiece) {
   const p = sanitizePiece(a.piece.plan), k = a.kit;
   const words = [p.headline, p.sub, p.badge, ...p.bullets, p.scene, p.layout, p.composition, p.notes].join(" ").toLowerCase();
   const named = k.partners.filter((x) => words.includes(x.toLowerCase()) || words.includes(x.toLowerCase().split(" ")[0]));
-  const partners = named.length ? named : /logo|marks?\b|ferramentas|tool|brands|parceir/.test(words) ? k.partners : [];
+  const everyone = named.length >= 4 || /\b(oito|eight|todas|todos|all)\b/.test(words);
+  const partners = everyone ? k.partners : named.length ? named : /logo|marks?\b|ferramentas|tool|brands|parceir/.test(words) ? k.partners : [];
   const rules = k.rules.map((r) => `${r.type === "dont" ? "Nunca" : r.type === "do" ? "Sempre" : "Informação"}: ${r.text}`).join("\n");
   return sanitizeAdForm({
     company: k.company || a.brand.name, segment: k.segment, city: k.city, website: k.website, colors: k.colors, cta: p.cta || k.cta, avoid: k.avoid, partners, headline: p.headline,
@@ -2696,7 +2697,7 @@ async function studioConcept(ctx: Ctx, body: Record<string, unknown>) {
 }
 
 /** monta o pedido de imagem com o prompt do criador: logo, parceiras, fotos, referências do treino, letras e regras */
-async function agentRender(ctx: Ctx, id: string, draft: boolean, sheetB64: unknown): Promise<{ prompt: string; refs: Ref[]; attached: string[] }> {
+async function agentRender(ctx: Ctx, id: string, draft: boolean, sheetB64: unknown, /** 0 = tudo; 1 = sem referências do treino; 2 = sem nenhuma referência de estilo */ skip = 0): Promise<{ prompt: string; refs: Ref[]; attached: string[] }> {
   let a = await agentPiece(ctx, id);
   if (!((a.piece.plan ?? {}) as Row).concept) { await studioConcept(ctx, { piece_id: id }); a = await agentPiece(ctx, id); }
   const raw = (a.piece.plan ?? {}) as Row, p = sanitizePiece(raw), kind = String(a.piece.kind);
@@ -2720,7 +2721,7 @@ async function agentRender(ctx: Ctx, id: string, draft: boolean, sheetB64: unkno
     if (wantsLogo && logo && /logo/i.test(`${p.notes} ${p.composition} ${p.scene}`)) await add(logo, { role: "own" });
     const ids = (concept.refs ?? []).map((r) => r.id).filter(Boolean) as string[];
     const { data: got } = ids.length ? await ctx.admin.from("studio_assets").select("id, storage_path").in("id", ids).eq("kind", "thumb_ref") : { data: [] };
-    for (const r of (concept.refs ?? []).slice(0, 3)) { const x = (got ?? []).find((y) => y.id === r.id); if (x) await add(x.storage_path as string, { role: "style", note: r.take }); }
+    for (const r of skip ? [] : (concept.refs ?? []).slice(0, 3)) { const x = (got ?? []).find((y) => y.id === r.id); if (x) await add(x.storage_path as string, { role: "style", note: r.take }); }
     for (const x of a.own.filter((y) => y.role === "new").slice(0, 2)) await add(x.path, { role: "inspiration" });
     const form = await agentThumbForm(ctx, a);
     form.cast = people.map((x, i) => ({ id: String(i), label: x.label || `Pessoa ${i + 1}`, role: "owner" })) as typeof form.cast;
@@ -2741,15 +2742,27 @@ async function agentRender(ctx: Ctx, id: string, draft: boolean, sheetB64: unkno
   const ids = (concept.refs ?? []).map((r) => r.id).filter(Boolean) as string[];
   const { data: base } = await ctx.admin.from("studio_brands").select("id, ad_analysis").eq("is_base", true).maybeSingle();
   const { data: got } = ids.length ? await ctx.admin.from("studio_assets").select("id, storage_path, thumb_path").in("id", ids).eq("kind", "ad_ref").in("brand_id", [a.brand.id, base?.id ?? a.brand.id]) : { data: [] };
-  for (const r of (concept.refs ?? []).slice(0, draft ? 1 : 2)) { const x = (got ?? []).find((y) => y.id === r.id); if (x) await add((draft ? x.thumb_path ?? x.storage_path : x.storage_path) as string, { role: "style", take: r.take }); }
+  for (const r of skip ? [] : (concept.refs ?? []).slice(0, draft ? 1 : 2)) { const x = (got ?? []).find((y) => y.id === r.id); if (x) await add((draft ? x.thumb_path ?? x.storage_path : x.storage_path) as string, { role: "style", take: r.take }); }
   // uma arte aprovada da marca, só pela identidade
-  if (a.kit.arts[0]) await add(a.kit.arts[0], { role: "style", take: "ONLY the brand identity of this campaign: palette, logo placement, background mood and finishing. Do not copy its layout, hierarchy or texts" });
+  if (a.kit.arts[0] && skip < 2) await add(a.kit.arts[0], { role: "style", take: "ONLY the brand identity of this campaign: palette, logo placement, background mood and finishing. Do not copy its layout, hierarchy or texts" });
   const fonts = adFonts(form, concept, [p.typography, ...a.kit.rules.filter((r) => r.type === "do").map((r) => r.text)].filter(Boolean), companyFonts(a.brand));
   if (sheet) { refs.push(sheet); attach.push({ role: "type", label: [...new Set(p.fonts.map((f) => f.family))].join(" + ") }); }
   const niche = nicheOfAd(form);
   const brain = (base?.ad_analysis ?? null) as AdAnalysis | null, mine = (a.brand.is_base ? null : a.brand.ad_analysis ?? null) as AdAnalysis | null;
   const built = buildAdPrompt({ form, concept, format: String(a.piece.format), attach: attach as AdAttach[], learned: [adLearned(brain, niche), mine ? `From this company's own examples:\n${adLearned(mine, niche)}` : ""].filter(Boolean).join("\n"), niche, fonts });
-  return { prompt: `${built}\n\n${mandatory}`, refs, attached: attach.map((x) => x.role) };
+  let prompt = built;
+  if (fontRules.length) {
+    const family = fontRules[0].family, heaviest = Math.max(...fontRules.map((f) => f.weight));
+    const letters = `## TYPOGRAPHY (taught by the client: mandatory, it beats every style reference, campaign habit and niche habit)
+- Headline: ${fontRules.map((f) => `"${f.family}" weight ${f.weight}`).join(" and ")}${fontRules.length > 1 ? ", visibly MIXED inside the headline" : ""}. No headline word heavier than weight ${heaviest}: no semibold, bold or black strokes unless listed here.
+- Supporting text, names and button: "${family}" weight 400 (button may use 500).
+- Use only these typefaces; copy the letter shapes and stroke thickness from the TYPE SPECIMEN image.
+
+`;
+    prompt = prompt.replace(/## TYPOGRAPHY \([\s\S]*?(?=## EXACT TEXT)/, letters);
+  }
+  const spelled = form.partners.length ? `\n\n## SPELLING (letter by letter, exactly)\n${form.partners.map((n) => `- "${n}" = ${[...n].join("·")}`).join("\n")}\nShow all ${form.partners.length} of these brands.` : "";
+  return { prompt: `${prompt}\n\n${mandatory}${spelled}`, refs, attached: attach.map((x) => x.role) };
 }
 
 async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
@@ -2779,9 +2792,18 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
     const refine = !!piece.parent_id;
     // peça nova do agente (anúncio, post ou thumbnail): o criador treinado monta a direção, as referências e o prompt
     if (agentStudio && AGENT_ENGINE.has(kind) && !refine) {
-      const built = await agentRender(ctx, id, draft, body.font_sheet_b64);
-      if (await stopped()) throw canceled();
-      const made = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt: built.prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs: built.refs, small: draft, signal: w.signal });
+      let built = await agentRender(ctx, id, draft, body.font_sheet_b64);
+      let made: Awaited<ReturnType<typeof runProvider>> | null = null;
+      for (let skip = 0; !made; skip++) {
+        if (skip) built = await agentRender(ctx, id, draft, body.font_sheet_b64, skip);
+        if (await stopped()) throw canceled();
+        try { made = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt: built.prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs: built.refs, small: draft, signal: w.signal }); }
+        catch (e) {
+          // uma referência de estilo com rosto famoso faz o provedor recusar o pedido: tenta de novo sem ela
+          if (skip >= 2 || !/moderation_blocked|safety system|public-figure/i.test(e instanceof Error ? e.message : String(e))) throw e;
+          console.warn("agente: referência recusada, tentando sem", skip + 1);
+        }
+      }
       const done = await finalize(made.bytes, piece.format);
       if (await stopped()) throw canceled();
       const to = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;
