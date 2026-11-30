@@ -357,6 +357,18 @@ async function check(admin: Db, rev: Row) {
 const explain = (m: string) => /content_policy|safety|moderation/i.test(m) ? "Este pedido foi recusado pelas regras de conteúdo. Peça de outro jeito."
   : /A arte não existe|demorou demais/i.test(m) ? m.slice(0, 200) : "A criação fez uma pausa do nosso lado. Os créditos voltaram; toque em “Tentar de novo” daqui a pouco.";
 
+/** pede ao kreator-share o e-mail de reaprovação ao cliente */
+async function mailAuto(admin: Db, shareId: string) {
+  try {
+    const { data } = await admin.from("settings").select("value").eq("key", "agent_secret").maybeSingle();
+    const res = await fetch(Deno.env.get("KREATOR_SHARE_URL") ?? `${Deno.env.get("SUPABASE_URL")}/functions/v1/kreator-share`, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-agent-secret": String((data?.value as { secret?: string } | null)?.secret ?? "") },
+      body: JSON.stringify({ action: "mail_auto", share_id: shareId }), signal: AbortSignal.timeout(30_000),
+    });
+    return !!(await res.json()).mail?.ok;
+  } catch (e) { console.warn("e-mail de reaprovação", e instanceof Error ? e.message : String(e)); return false; }
+}
+
 /** quando todos os ajustes da rodada terminam: reenvia sozinho ou avisa o designer */
 async function finished(admin: Db, shareId: string) {
   const { data: share } = await admin.from("kreator_shares").select("*").eq("id", shareId).maybeSingle();
@@ -370,7 +382,9 @@ async function finished(admin: Db, shareId: string) {
   const notify = (title: string, body: string) => admin.rpc("kreator_notify", { p_audience: "user", p_user: share.owner, p_kind: "news", p_title: title.slice(0, 110), p_body: body.slice(0, 400), p_link: link });
   if (share.auto_resend && ready.length && ready.length === (asked ?? []).length) {
     const { data: sent } = await admin.rpc("kreator_share_resend", { p_share: shareId });
-    if (sent) await notify(`Reaprovação pronta para ${who}`, `A IA ajustou “${share.title}” e o link já está aberto de novo. Mande o link para o cliente.`);
+    if (!sent) return;
+    const mailed = share.auto_mail && share.client_email ? await mailAuto(admin, shareId) : false;
+    await notify(`Reaprovação pronta para ${who}`, mailed ? `A IA ajustou “${share.title}”, reabriu o link e já mandou o e-mail para o cliente.` : `A IA ajustou “${share.title}” e o link já está aberto de novo. Mande o link para o cliente.`);
     return;
   }
   if (ready.length < (asked ?? []).length) await notify("A IA precisa de você", `“${share.title}”: ${latest.find((r: Row) => r.status !== "PRONTA")?.error ?? "confira os ajustes antes de reenviar."}`);
