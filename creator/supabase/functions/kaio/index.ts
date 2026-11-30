@@ -240,7 +240,7 @@ async function fileParts(ctx: Ctx, f: Row, spent: { usd: number }, detail: "low"
   if (f.kind === "image") { const img = await imagePart(ctx.admin, "kaio", f.path, detail); return [textPart(head), ...(img ? [img] : [textPart("(não consegui abrir esta imagem)")])]; }
   if (f.kind === "pdf" || f.kind === "text") {
     const text = String(f.meta?.text ?? "");
-    if (text.trim().length > 160 || f.kind === "text") return [textPart(`${head} — conteúdo:\n"""\n${text.slice(0, 40_000)}\n"""`)];
+    if (text.trim().length > 40 || f.kind === "text") return [textPart(`${head} — conteúdo:\n"""\n${text.slice(0, 40_000)}\n"""`)];
     // PDF sem texto (digitalizado): a IA lê o próprio arquivo
     const { data } = await ctx.admin.storage.from("kaio").download(f.path);
     if (!data || data.size > 8_000_000) return [textPart(`${head}: não consegui ler o texto deste PDF.`)];
@@ -452,14 +452,27 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
     };
 
     const instructions = systemPrompt();
-    const call = async (force: boolean) => {
+    const dropAttachments = () => {
+      let dropped = 0;
+      for (const item of input as Row[]) {
+        if (!Array.isArray(item.content)) continue;
+        item.content = item.content.map((c: Row) => (c.type === "input_file" || c.type === "input_image" ? (dropped++, textPart("(este anexo não pôde ser aberto: está em um formato inválido ou danificado; diga isso à pessoa e peça para enviar de novo)")) : c));
+      }
+      return dropped > 0;
+    };
+    const call = async (force: boolean): Promise<Row> => {
       const timer = setTimeout(() => stop.abort(), 100_000);
       try {
         const res = await fetch("https://api.openai.com/v1/responses", {
           method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, signal: stop.signal,
           body: JSON.stringify({ model, instructions, input, tools: TOOLS, tool_choice: force ? { type: "function", name: "responder" } : "required", reasoning: { effort: "low" }, max_output_tokens: 9000, store: false, include: ["reasoning.encrypted_content"], prompt_cache_key: `kaio-${ctx.userId}`.slice(0, 64) }),
         });
-        if (!res.ok) throw new Error(`OpenAI (agente): ${res.status} ${(await res.text()).slice(0, 500)}`);
+        if (!res.ok) {
+          const detail = (await res.text()).slice(0, 500);
+          // um anexo estragado não pode derrubar a resposta: tira os arquivos e tenta de novo, avisando a pessoa
+          if (res.status === 400 && /invalid_(file|image)|badly formatted|corrupted|image_parse/i.test(detail) && dropAttachments()) return await call(force);
+          throw new Error(`OpenAI (agente): ${res.status} ${detail}`);
+        }
         const j = await res.json();
         spent.usd += usageCost(model, j.usage);
         return j as Row;
