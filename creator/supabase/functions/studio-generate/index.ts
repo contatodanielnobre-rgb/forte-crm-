@@ -39,7 +39,7 @@ import { THUMB_CATEGORIES, THUMB_OBSERVE_SYSTEM, THUMB_SYNTH_SYSTEM, buildThumbP
 import { FONT_ANALYZE_SYSTEM, computeFontProfile, fontAnalyzePrompt, sanitizeFontMatch, type Cand, type FontMatch, type FontProfile } from "../_shared/fonts.ts";
 import { buildPhotoMockupPrompt, LOGO_INSPECT_PROMPT, LOGO_INSPECT_SYSTEM, LOGO_TRAIN_PROMPT, LOGO_TRAIN_SYSTEM, brandingPlanSystem, brandingPlanUser, buildLogoPrompt, buildLogoRefinePrompt, buildMockupPrompt, compileLogoSkill, defaultScenes, logoIdeateSystem, logoIdeateUser, sanitizeConcepts, sanitizeForm, sanitizeInspect, sanitizeLogoAnalysis, sanitizeScenes, type LogoAnalysis, type LogoAttach } from "../_shared/logo.ts";
 
-import { AD_OBSERVE_SYSTEM, AD_SYNTH_SYSTEM, adLearned, adObservePrompt, adPlanSystem, adPlanUser, adScoreSystem, adScoreUser, adSynthUser, buildAdAdaptPrompt, buildAdPrompt, buildAdRefinePrompt, buildAdUpscalePrompt, compileAdSkill, nicheOfAd, pickAdRefs, pickModelImages, planPhotos, sanitizeAdAnalysis, sanitizeAdConcepts, sanitizeAdForm, sanitizeAdInputs, sanitizeAdObs, sanitizeScore, type AdAnalysis, type AdAttach, type AdConcept, type AdInput, type AdObs } from "../_shared/ad.ts";
+import { AD_OBSERVE_SYSTEM, AD_SYNTH_SYSTEM, adLearned, adObservePrompt, adPlanSystem, adPlanUser, adScoreSystem, adScoreUser, adSynthUser, buildAdAdaptPrompt, buildAdPrompt, buildAdRefinePrompt, adFonts, sanitizeAdjust, clientRefLabel, buildAdUpscalePrompt, compileAdSkill, nicheOfAd, pickAdRefs, pickModelImages, planPhotos, sanitizeAdAnalysis, sanitizeAdConcepts, sanitizeAdForm, sanitizeAdInputs, sanitizeAdObs, sanitizeScore, type AdAnalysis, type AdAttach, type AdConcept, type AdInput, type AdObs } from "../_shared/ad.ts";
 import { IMPROVE_TOOLS, improveContext, improveSystem, siteSummary, webResearch } from "../_shared/improve.ts";
 import { AD_SKILL } from "../_shared/ad-skill.ts";
 import { SOURCE_KIND, STUDIO_KINDS, STUDIO_LEARN_SYSTEM, baseMemory, buildStudioPrompt, learnUser, learnedMemory, memoryBlock, numbersIn, pickStudioRefs, sanitizeChoice, sanitizeLessons, sanitizeMemory, sanitizePiece, sanitizeRefs, sanitizeSay, saySystem, sayUser, sourceFacts, type StudioAttach, type StudioRef } from "../_shared/studio.ts";
@@ -124,6 +124,7 @@ interface Ref { name: string; mime: string; bytes: Uint8Array; url?: string }
 interface GenInput {
   provider: string; apiModel: string; key: string; baseUrl?: string | null; prompt: string; aspect: string; quality: string
   refs: Ref[]; edit?: { image: Ref; mask?: Ref; annotated?: Ref }
+  mask?: Ref
   small?: boolean
 }
 
@@ -144,7 +145,7 @@ function costFromUsage(provider: string, u?: Usage): number | null {
 }
 
 async function openaiLike(i: GenInput, base: string): Promise<Out> {
-  const r = await openaiImage({ key: i.key, base, model: i.apiModel, prompt: i.prompt, aspect: i.aspect, quality: i.quality, refs: i.refs, edit: i.edit ? { image: i.edit.image, mask: i.edit.mask } : undefined, small: i.small });
+  const r = await openaiImage({ key: i.key, base, model: i.apiModel, prompt: i.prompt, aspect: i.aspect, quality: i.quality, refs: i.refs, edit: i.edit ? { image: i.edit.image, mask: i.edit.mask } : undefined, mask: i.mask, small: i.small });
   return { bytes: r.bytes, usage: r.usage };
 }
 
@@ -1830,17 +1831,44 @@ async function adImage(ctx: Ctx, body: Record<string, unknown>) {
     const draft = ver.quality === "draft";
     const format = String(ver.format ?? "4:5");
     const refs: Ref[] = []; const attach: AdAttach[] = [];
+    const adjust = mode === "refine" && ver.adjust ? sanitizeAdjust(ver.adjust) : undefined;
+    let mask: Ref | undefined;
     const add = async (path: string, a: AdAttach) => { try { refs.push(await download(ctx, path)); attach.push(a); } catch (e) { if (e instanceof Fail && e.status === 403) throw e; } };
     if (mode !== "new") {
       const { data: parent } = await ctx.asCaller.from("ad_versions").select("storage_path").eq("id", ver.parent_id).single();
       if (!parent?.storage_path) throw new Fail("A versão original não foi encontrada.");
       await add(parent.storage_path, { role: mode === "format" ? "master" : mode === "hd" ? "draft" : "parent" });
     }
+    // o pedido e todos os ajustes desta linha, do mais antigo ao mais novo: é daí que saem as fontes e o que já foi pedido
+    const { data: line } = await ctx.admin.from("ad_versions").select("id, parent_id, feedback").eq("project_id", project.id);
+    const feedbacks: string[] = [];
+    for (let at: string | null = id, n = 0; at && n < 40; n++) {
+      const row = (line ?? []).find((x) => x.id === at) as { parent_id: string | null; feedback: string | null } | undefined;
+      if (row?.feedback) feedbacks.unshift(String(row.feedback));
+      at = row?.parent_id ?? null;
+    }
+    const fonts = adFonts(form, concept, feedbacks);
     if (model.capabilities?.refs) {
       let chosen: AdInput[] = pickModelImages(inputs, concept, draft);
       if (mode === "refine") chosen = chosen.filter((i) => i.role === "logo" || i.role === "partner");
       if (mode === "format") chosen = [...chosen.filter((i) => i.role === "logo" || i.role === "partner"), ...chosen.filter((i) => i.role === "product").slice(0, 2)];
       for (const i of chosen) await add(i.path, { role: (["logo", "partner", "product", "person", "place", "style"].includes(i.role) ? i.role : "other") as AdAttach["role"], label: i.label });
+      // amostra das letras desenhada no navegador com a fonte de verdade: o gerador copia o desenho em vez de adivinhar pelo nome
+      const sheet = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.font_sheet ?? ""));
+      if (sheet && sheet[2].length < 2_500_000) {
+        refs.push({ name: `fontes.${sheet[1] === "jpeg" ? "jpg" : sheet[1]}`, mime: `image/${sheet[1]}`, bytes: b64ToBytes(sheet[2]) });
+        attach.push({ role: "type", label: [...new Set([fonts.headline, fonts.body, fonts.button].filter(Boolean).map((x) => x!.family))].join(" + ") });
+      }
+      // o que a pessoa mandou junto com o ajuste: a cópia marcada e as imagens dela, na ordem em que ela numerou
+      if (adjust) {
+        if (adjust.marked_path) await add(adjust.marked_path, { role: "marked" });
+        for (const [i, r] of adjust.refs.entries()) {
+          const before = attach.length;
+          await add(r.path, { role: "client", label: clientRefLabel(r, i + 1) });
+          if (attach.length === before) throw new Fail(`Não consegui abrir a imagem anexada ${i + 1}. Envie de novo.`);
+        }
+        if (adjust.mask_path && adjust.only_marked) mask = await download(ctx, adjust.mask_path);
+      }
       // referências de estilo do treinamento (cada imagem enviada é cobrada como entrada)
       if (mode === "new") {
         const wanted = (concept.refs ?? []).filter((r) => r.id).slice(0, draft ? 1 : 2);
@@ -1852,11 +1880,11 @@ async function adImage(ctx: Ctx, body: Record<string, unknown>) {
     }
     const niche = nicheOfAd(form);
     const analysis = ((brand.is_base ? null : brand.ad_analysis) ?? base?.ad_analysis ?? brand.ad_analysis ?? null) as AdAnalysis | null;
-    const prompt = mode === "format" ? buildAdAdaptPrompt({ form, concept, format, attach })
-      : mode === "hd" ? buildAdUpscalePrompt({ form, concept, format, attach })
-      : mode === "refine" ? buildAdRefinePrompt({ form, concept, format, feedback: String(ver.feedback ?? ""), attach })
-      : buildAdPrompt({ form, concept, format, attach, learned: adLearned(analysis, niche), niche });
-    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: format, quality: draft ? "low" : String(ver.quality ?? "high"), refs, small: draft });
+    const prompt = mode === "format" ? buildAdAdaptPrompt({ form, concept, format, attach, fonts })
+      : mode === "hd" ? buildAdUpscalePrompt({ form, concept, format, attach, fonts })
+      : mode === "refine" ? buildAdRefinePrompt({ form, concept, format, feedback: String(ver.feedback ?? ""), attach, fonts, earlier: feedbacks.slice(0, -1), adjust })
+      : buildAdPrompt({ form, concept, format, attach, learned: adLearned(analysis, niche), niche, fonts });
+    const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: format, quality: draft ? "low" : String(ver.quality ?? "high"), refs, mask, small: draft });
     const fin = await finalize(raw.bytes, format);
     const path = `${brand.id}/ads/${project.id}/${ver.id}.png`;
     const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });

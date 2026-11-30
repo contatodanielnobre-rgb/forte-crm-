@@ -5,6 +5,8 @@ export interface ImgRef { name: string; mime: string; bytes: Uint8Array }
 export interface OpenAIImageInput {
   key: string; base?: string; model: string; prompt: string; aspect: string; quality: string
   refs: ImgRef[]; edit?: { image: ImgRef; mask?: ImgRef }
+  /** máscara sobre a primeira imagem de `refs` (edição só nas áreas transparentes, com as outras imagens como referência) */
+  mask?: ImgRef
   /** rascunho de teste: tela menor (lado curto 832 px), que custa bem menos */
   small?: boolean
 }
@@ -50,7 +52,8 @@ async function send(i: OpenAIImageInput, size: string): Promise<Response> {
     const fd = new FormData();
     fd.set("model", i.model); fd.set("prompt", i.prompt); fd.set("size", size); fd.set("quality", quality); fd.set("n", "1");
     inputs.forEach((r) => fd.append("image[]", blob(r), r.name));
-    if (i.edit?.mask) fd.set("mask", blob(i.edit.mask), "mask.png");
+    const mask = i.edit ? i.edit.mask : i.mask;
+    if (mask) fd.set("mask", blob(mask), "mask.png");
     return await fetch(`${base}/images/edits`, { method: "POST", headers, body: fd });
   }
   return await fetch(`${base}/images/generations`, {
