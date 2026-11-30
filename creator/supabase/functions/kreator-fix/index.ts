@@ -4,7 +4,6 @@
 // É a irmã da approval-agent (usada no Forte CRM), com as tabelas, créditos e avisos do Kriar.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { artSystemBlock, chatJson, sanitizeArt, type Art } from "../_shared/art.ts";
-import { visionPart } from "../_shared/art-build.ts";
 import { transcribeAudio } from "../_shared/elements.ts";
 import { openaiImage, type ImgRef } from "../_shared/openai-image.ts";
 import { watchProviders } from "../_shared/provider-watch.ts";
@@ -16,7 +15,7 @@ type Row = Record<string, any>; // deno-lint-ignore no-explicit-any
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const ACTIVE = ["FILA", "ANALISANDO", "GERANDO", "CONFERINDO"];
 const MAX_TRIES = 2;
-const MAX_FAILURES = 3;
+const MAX_FAILURES = 6;
 const LOCK_MS = 170_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -51,6 +50,13 @@ async function file(admin: Db, bucket: string, path: string): Promise<ImgRef> {
   const { data, error } = await admin.storage.from(bucket).download(path);
   if (error || !data) throw new Error(`A arte não existe mais (${path.split("/").pop()}).`);
   return { name: path.split("/").pop() ?? "arte.png", mime: mimeOf(path), bytes: new Uint8Array(await data.arrayBuffer()) };
+}
+
+/** a IA de visão busca a imagem direto no armazenamento: carregar e converter todos os slides aqui dentro derrubava a função no meio do planejamento */
+async function view(admin: Db, bucket: string, path: string, detail: "low" | "high" = "low") {
+  const { data, error } = await admin.storage.from(bucket).createSignedUrl(path, 900);
+  if (error || !data?.signedUrl) throw new Error(`A arte não existe mais (${path.split("/").pop()}).`);
+  return { type: "image_url", image_url: { url: data.signedUrl, detail } };
 }
 
 /** largura e altura lidas do próprio arquivo (PNG, JPEG ou WEBP) */
@@ -142,8 +148,8 @@ async function studioOf(admin: Db, w: World, ai: { key: string; text: string }):
   const read = async () => ((await admin.from("kreator_share_studio").select("data").eq("share_id", w.share.id).eq("key", key).maybeSingle()).data?.data ?? null) as Art | null;
   const found = await read();
   if (found) return found;
-  const images = await Promise.all(w.siblings.slice(0, 8).map((s) => file(admin, s.bucket, s.path)));
-  const { data } = await chatJson({ key: ai.key, model: ai.text, system: EXTRACT, parts: images.map((r) => visionPart(r)), timeoutMs: 60_000 });
+  const images = await Promise.all(w.siblings.slice(0, 8).map((s) => view(admin, s.bucket, s.path)));
+  const { data } = await chatJson({ key: ai.key, model: ai.text, system: EXTRACT, parts: images, timeoutMs: 60_000 });
   const art = sanitizeArt(data, []);
   if (art) await admin.from("kreator_share_studio").upsert({ share_id: w.share.id, key, data: art }, { onConflict: "share_id,key", ignoreDuplicates: true });
   return (await read()) ?? art;
@@ -192,13 +198,16 @@ async function analyze(admin: Db, rev: Row) {
   }
   await step(admin, rev, "pedido", "done", request);
   await step(admin, rev, "estudio", "doing", "Abrindo o estúdio desta arte.");
+  const began = Date.now();
   const art = await studioOf(admin, w, ai);
   await step(admin, rev, "estudio", "done", w.gen ? "Estúdio aberto: roteiro, cores e fontes desta criação." : "Visual lido das próprias artes: cores, fontes e composição.");
 
+  // ler o estúdio demorou: o planejamento fica para a próxima chamada, que começa com o tempo inteiro
+  if (Date.now() - began > 20_000) return;
   await step(admin, rev, "plano", "doing", "Decidindo o que mudar sem mexer no resto.");
-  const current = await file(admin, rev.before_bucket, rev.before_path);
+  const current = await view(admin, rev.before_bucket, rev.before_path, "high");
   const others = w.siblings.filter((x) => x.id !== w.item.id).slice(0, 6);
-  const otherFiles = await Promise.all(others.map((x) => file(admin, x.bucket, x.path)));
+  const otherViews = await Promise.all(others.map((x) => view(admin, x.bucket, x.path)));
   const facts = [
     w.brand ? `Marca: ${w.brand.name}` : "", `Título do envio: ${w.share.title}`,
     `PEDIDO DO CLIENTE: """${request}"""`, rev.extra ? `ORIENTAÇÃO DO DESIGNER (tem prioridade): """${rev.extra}"""` : "",
@@ -207,8 +216,8 @@ async function analyze(admin: Db, rev: Row) {
     art ? sheet(art) : "",
   ].filter(Boolean).join("\n\n");
   const { data } = await chatJson({
-    key: ai.key, model: ai.text, system: PLANNER, timeoutMs: 90_000,
-    parts: [{ type: "text", text: facts }, { type: "text", text: "ARTE ATUAL:" }, visionPart(current, "high"), ...others.flatMap((_, i) => [{ type: "text", text: `Outra arte do conjunto, nº ${i + 2}:` }, visionPart(otherFiles[i])])],
+    key: ai.key, model: ai.text, system: PLANNER, timeoutMs: 120_000,
+    parts: [{ type: "text", text: facts }, { type: "text", text: "ARTE ATUAL:" }, current, ...others.flatMap((_, i) => [{ type: "text", text: `Outra arte do conjunto, nº ${i + 2}:` }, otherViews[i]])],
   });
   const p = (data ?? {}) as Row;
   const plan = { changes: list(p.changes), preserve: list(p.preserve), text_new: s(p.text_new, 1500), edit_prompt: s(p.edit_prompt, 3000), use_others: (Array.isArray(p.use_others) ? p.use_others : []).map(Number).filter((n: number) => Number.isInteger(n)).slice(0, 2), new_person: p.new_person === true, align_style: p.align_style === true };
@@ -317,15 +326,15 @@ async function check(admin: Db, rev: Row) {
   const w = await world(admin, rev);
   const ai = await openai(admin);
   const plan = rev.plan as Row;
-  const [before, after] = await Promise.all([file(admin, rev.before_bucket, rev.before_path), file(admin, "kreator-share", rev.result_path)]);
+  const [before, after] = await Promise.all([view(admin, rev.before_bucket, rev.before_path, "high"), view(admin, "kreator-share", rev.result_path, "high")]);
   const anchor = w.siblings.find((x) => x.id !== w.item.id);
-  const anchorFile = anchor ? await file(admin, anchor.bucket, anchor.path) : null;
+  const anchorView = anchor ? await view(admin, anchor.bucket, anchor.path) : null;
   const { data } = await chatJson({
     key: ai.key, model: ai.text, system: REVIEWER, timeoutMs: 90_000,
     parts: [
       { type: "text", text: [`PEDIDO DO CLIENTE: """${rev.request}"""`, rev.extra ? `ORIENTAÇÃO DO DESIGNER: """${rev.extra}"""` : "", `O que devia mudar: ${(plan.changes as string[]).join("; ")}`, plan.text_new ? `Texto que deve estar na arte: """${plan.text_new}"""` : ""].filter(Boolean).join("\n") },
-      { type: "text", text: "ANTES:" }, visionPart(before, "high"), { type: "text", text: "DEPOIS:" }, visionPart(after, "high"),
-      ...(anchorFile ? [{ type: "text", text: "Outra arte do conjunto (padrão):" }, visionPart(anchorFile)] : []),
+      { type: "text", text: "ANTES:" }, before, { type: "text", text: "DEPOIS:" }, after,
+      ...(anchorView ? [{ type: "text", text: "Outra arte do conjunto (padrão):" }, anchorView] : []),
     ],
   });
   const r = (data ?? {}) as Row;

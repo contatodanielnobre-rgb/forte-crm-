@@ -4,7 +4,6 @@
 // Só o CRM chama: a requisição precisa trazer o segredo guardado em settings.agent_secret.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { artSystemBlock, chatJson, sanitizeArt, type Art, type ChatUsage } from "../_shared/art.ts";
-import { visionPart } from "../_shared/art-build.ts";
 import { costFromUsage, openaiImage, parseAspect, type ImgRef } from "../_shared/openai-image.ts";
 import { watchProviders } from "../_shared/provider-watch.ts";
 
@@ -15,7 +14,7 @@ type Row = Record<string, any>; // deno-lint-ignore no-explicit-any
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const ACTIVE = ["FILA", "ANALISANDO", "GERANDO", "CONFERINDO"];
 const MAX_TRIES = 2; // artes por pedido: a primeira e uma correção
-const MAX_FAILURES = 3; // quedas seguidas do provedor antes de desistir
+const MAX_FAILURES = 6; // quedas seguidas antes de desistir (a retomada é sozinha, a cada minuto)
 const LOCK_MS = 170_000;
 
 const db = () => createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -50,6 +49,13 @@ async function file(admin: Db, bucket: "aprovacoes" | "studio", path: string): P
   if (error || !data) throw new Error(`Arquivo não encontrado: ${path.split("/").pop()}`);
   const mime = /\.jpe?g$/i.test(path) ? "image/jpeg" : /\.webp$/i.test(path) ? "image/webp" : "image/png";
   return { name: path.split("/").pop() ?? "imagem.png", mime, bytes: new Uint8Array(await data.arrayBuffer()) };
+}
+
+/** a IA de visão busca a imagem direto no armazenamento: carregar e converter todos os slides aqui dentro derrubava a função no meio do planejamento */
+async function view(admin: Db, bucket: string, path: string, detail: "low" | "high" = "low") {
+  const { data, error } = await admin.storage.from(bucket).createSignedUrl(path, 900);
+  if (error || !data?.signedUrl) throw new Error(`A arte não existe mais (${path.split("/").pop()}).`);
+  return { type: "image_url", image_url: { url: data.signedUrl, detail } };
 }
 
 /** grava o passo a passo que a equipe acompanha na tela */
@@ -109,8 +115,8 @@ async function studioOf(admin: Db, w: World, ai: { key: string; text: string }):
   const cached = async () => (((await admin.from("approvals").select("studio").eq("id", w.approval.id).single()).data?.studio ?? {}) as Record<string, Art>);
   const found = (await cached())[key];
   if (found) return { art: found, saved: false };
-  const images = await Promise.all(w.siblings.slice(0, 10).map((s) => file(admin, "aprovacoes", s.path)));
-  const { data } = await chatJson({ key: ai.key, model: ai.text, system: EXTRACT, parts: images.map((r) => visionPart(r)), timeoutMs: 60_000 });
+  const images = await Promise.all(w.siblings.slice(0, 10).map((s) => view(admin, "aprovacoes", s.path)));
+  const { data } = await chatJson({ key: ai.key, model: ai.text, system: EXTRACT, parts: images, timeoutMs: 60_000 });
   const art = sanitizeArt(data, []);
   if (!art) return { art, saved: false };
   // outro ajuste do mesmo carrossel pode ter gravado enquanto este lia: vale a primeira ficha, igual para todos
@@ -149,14 +155,17 @@ async function analyze(admin: Db, rev: Row) {
   const ai = await openai(admin);
   await step(admin, rev, "pedido", "done", rev.request);
   await step(admin, rev, "estudio", "doing", w.gen ? "Buscando o roteiro, os prompts, as fontes e as cores deste carrossel." : "Lendo os slides para entender fontes, cores e composição.");
+  const began = Date.now();
   const { art, saved } = await studioOf(admin, w, ai);
   const memory = art?.accent ? `cor de destaque ${art.accent}, fontes e composição identificadas` : "";
   await step(admin, rev, "estudio", "done", `${saved ? "Estúdio do carrossel aberto" : w.gen ? "Roteiro do Criador aberto e visual lido dos slides" : "Estúdio montado a partir dos slides"}${memory ? `: ${memory}` : ""}.`);
 
+  // ler o estúdio demorou: o planejamento fica para a próxima chamada, que começa com o tempo inteiro
+  if (Date.now() - began > 20_000) return;
   await step(admin, rev, "plano", "doing", "Entendendo o pedido e decidindo o que mudar.");
-  const current = await file(admin, "aprovacoes", rev.before_path);
+  const current = await view(admin, "aprovacoes", rev.before_path, "high");
   const others = w.siblings.filter((x) => x.id !== w.slide.id).slice(0, 7);
-  const otherFiles = await Promise.all(others.map((x) => file(admin, "aprovacoes", x.path)));
+  const otherViews = await Promise.all(others.map((x) => view(admin, "aprovacoes", x.path)));
   const facts = [
     `Cliente: ${w.approval.client_name}`, `Slide ${w.slide.position} de ${w.siblings.length}${w.slide.carousel_title ? ` — ${w.slide.carousel_title}` : ""}`,
     `PEDIDO DO CLIENTE: """${rev.request}"""`, rev.extra ? `ORIENTAÇÃO DA EQUIPE (tem prioridade): """${rev.extra}"""` : "",
@@ -165,8 +174,8 @@ async function analyze(admin: Db, rev: Row) {
     art ? sheet(art) : "",
   ].filter(Boolean).join("\n\n");
   const { data, usage } = await chatJson({
-    key: ai.key, model: ai.text, system: PLANNER, timeoutMs: 90_000,
-    parts: [{ type: "text", text: facts }, { type: "text", text: `SLIDE ATUAL (nº ${w.slide.position}):` }, visionPart(current, "high"), ...others.flatMap((x, i) => [{ type: "text", text: `Outro slide, nº ${x.position}:` }, visionPart(otherFiles[i])])],
+    key: ai.key, model: ai.text, system: PLANNER, timeoutMs: 120_000,
+    parts: [{ type: "text", text: facts }, { type: "text", text: `SLIDE ATUAL (nº ${w.slide.position}):` }, current, ...others.flatMap((x, i) => [{ type: "text", text: `Outro slide, nº ${x.position}:` }, otherViews[i]])],
   });
   const p = (data ?? {}) as Row;
   const plan = { summary: s(p.summary, 600), changes: list(p.changes), preserve: list(p.preserve), text_now: s(p.text_now, 1500), text_new: s(p.text_new, 1500), edit_prompt: s(p.edit_prompt, 3000), use_slides: (Array.isArray(p.use_slides) ? p.use_slides : []).map(Number).filter((n: number) => Number.isInteger(n)).slice(0, 2), new_person: p.new_person === true, align_style: p.align_style === true, needs_human: p.needs_human === true, question: s(p.question, 600) };
@@ -252,15 +261,15 @@ async function check(admin: Db, rev: Row) {
   const w = await world(admin, rev);
   const ai = await openai(admin);
   const plan = rev.plan as Row;
-  const [before, after] = await Promise.all([file(admin, "aprovacoes", rev.before_path), file(admin, "aprovacoes", rev.result_path)]);
+  const [before, after] = await Promise.all([view(admin, "aprovacoes", rev.before_path, "high"), view(admin, "aprovacoes", rev.result_path, "high")]);
   const anchor = w.siblings.find((x) => x.id !== w.slide.id);
-  const anchorFile = anchor ? await file(admin, "aprovacoes", anchor.path) : null;
+  const anchorView = anchor ? await view(admin, "aprovacoes", anchor.path) : null;
   const { data, usage } = await chatJson({
     key: ai.key, model: ai.text, system: REVIEWER, timeoutMs: 90_000,
     parts: [
       { type: "text", text: [`PEDIDO DO CLIENTE: """${rev.request}"""`, rev.extra ? `ORIENTAÇÃO DA EQUIPE: """${rev.extra}"""` : "", `O que devia mudar: ${(plan.changes as string[]).join("; ") || plan.summary}`, plan.text_new ? `Texto que deve estar na arte: """${plan.text_new}"""` : ""].filter(Boolean).join("\n") },
-      { type: "text", text: "ANTES:" }, visionPart(before, "high"), { type: "text", text: "DEPOIS:" }, visionPart(after, "high"),
-      ...(anchorFile ? [{ type: "text", text: "Outro slide do carrossel (padrão da família):" }, visionPart(anchorFile)] : []),
+      { type: "text", text: "ANTES:" }, before, { type: "text", text: "DEPOIS:" }, after,
+      ...(anchorView ? [{ type: "text", text: "Outro slide do carrossel (padrão da família):" }, anchorView] : []),
     ],
   });
   const r = (data ?? {}) as Row;
@@ -286,8 +295,8 @@ const explain = (m: string) => /insufficient_quota|credit_balance|billing|exceed
   : /content_policy|safety|moderation/i.test(m) ? "A OpenAI recusou este pedido pelas regras de conteúdo." : m.replace(/sk-[A-Za-z0-9_-]+/g, "sk-…").slice(0, 300);
 
 async function call(url: string, secret: string, body: unknown) {
-  try { await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-agent-secret": secret }, body: JSON.stringify(body), signal: AbortSignal.timeout(25_000) }); }
-  catch (e) { console.warn("aviso não entregue", e instanceof Error ? e.message : String(e)); }
+  try { return (await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-agent-secret": secret }, body: JSON.stringify(body), signal: AbortSignal.timeout(25_000) })).ok; }
+  catch (e) { console.warn("aviso não entregue", e instanceof Error ? e.message : String(e)); return false; }
 }
 
 async function work(id: string, secret: string) {
@@ -325,7 +334,10 @@ async function work(id: string, secret: string) {
   if (ACTIVE.includes(after.status)) {
     if (wait) await new Promise((r) => setTimeout(r, wait));
     await call(Deno.env.get("AGENT_SELF_URL") ?? `${Deno.env.get("SUPABASE_URL")}/functions/v1/approval-agent`, secret, { action: "tick", revision_id: id });
-  } else if (after.callback) await call(after.callback, secret, { approval_id: after.approval_id, revision_id: id });
+  } else if (after.callback) {
+    // o aviso de "terminou" é o que libera a reaprovação: insiste se o CRM não responder
+    for (let i = 0; i < 3 && !(await call(after.callback, secret, { approval_id: after.approval_id, revision_id: id })); i++) await new Promise((r) => setTimeout(r, 5000));
+  }
 }
 
 /** confere se a chave responde e se há saldo, gastando quase nada */

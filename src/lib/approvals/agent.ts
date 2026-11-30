@@ -63,8 +63,8 @@ export async function startRevisions(approvalId: string, base: string, o: { slid
     let human = 0;
     for (const s of wanted) {
       const mine = old.filter((r) => r.slideId === s.id);
-      // sem pedido de refazer, um slide que já tem ajuste nesta rodada não ganha outro
-      if (!o.slideId && mine.length) continue;
+      // sem pedido de refazer, um slide que já tem ajuste nesta rodada não ganha outro (o que falhou roda de novo)
+      if (!o.slideId && mine.some((r) => r.status !== "FALHOU")) continue;
       if (mine.length) await tx.update(t.approvalRevisions).set({ status: "DESCARTADA", lockedUntil: null }).where(inArray(t.approvalRevisions.id, mine.map((r) => r.id)));
       const video = s.kind === "VIDEO";
       const [r] = await tx.insert(t.approvalRevisions).values({
