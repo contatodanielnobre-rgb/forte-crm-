@@ -24,6 +24,7 @@
 // Provedores: openai, google (Nano Banana / Imagen), fal, ideogram, stability, recraft e custom (compatível com OpenAI).
 // As chaves vêm de studio_provider_keys (nunca passam pelo navegador).
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { compileSkill } from "../_shared/brand-skill.ts";
 import { OBSERVE_SYSTEM, categoryBlock, fits, observePrompt, sanitizeRefObs, type RefObs } from "../_shared/categories.ts";
 import { TYPE_KINDS, TYPE_SKILL, computeTypeProfile, nicheName, sanitizeTypeReads, typeBlock, typeReadPrompt, type TypeProfile, type TypeRead } from "../_shared/typography.ts";
 import { companyFonts } from "../_shared/ad-fonts.ts";
@@ -266,12 +267,31 @@ const clip = (s: string | null | undefined, n: number) => (s ?? "").slice(0, n);
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Método não permitido" }, 405);
-  let customer = false;
+  let customer = false, fromQueue = false;
   try {
     const url = Deno.env.get("SUPABASE_URL")!;
     const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     // O worker da VPS chama só as ações de vídeo, autenticado com a service role
     const bearer = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const jobSecret = req.headers.get("x-job-secret");
+    if (jobSecret) {
+      const { data: st } = await admin.from("settings").select("value").eq("key", "agent_secret").maybeSingle();
+      const real = String((st?.value as { secret?: string } | null)?.secret ?? "");
+      if (real.length < 24 || jobSecret !== real) throw new Fail("Não autorizado", 401);
+      fromQueue = true;
+      const owner = req.headers.get("x-job-owner") ?? "";
+      const { data: who } = await admin.from("profiles").select("role, active").eq("id", owner).maybeSingle();
+      if (!who?.active) throw new Fail("Quem pediu este treino não tem mais acesso.", 403, "admin_only");
+      const jb = await req.json() as Record<string, unknown>;
+      const jctx: Ctx = { asCaller: admin, admin, userId: owner };
+      if (who.role === "customer") {
+        customer = true;
+        const { data: mine } = await admin.from("studio_brands").select("id").or(`owner_id.eq.${owner},is_base.is.true`);
+        jctx.brands = new Set((mine ?? []).map((b) => String(b.id).toLowerCase()));
+        return json(await customerCall(jctx, String(jb.action ?? ""), jb));
+      }
+      return json(await route(jctx, String(jb.action ?? ""), jb));
+    }
     if (bearer && bearer === Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")) {
       const wb = await req.json();
       const wa = String(wb.action ?? "");
@@ -304,6 +324,11 @@ Deno.serve(async (req) => {
     return json(await route(ctx, action, body));
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
+    if (fromQueue) {
+      console.error("studio-generate fila", message);
+      const status = issueInMessage(message) ? 503 : e instanceof Fail ? e.status : 500;
+      return json({ error: customer && status >= 500 ? publicError(message) : message, detail: message, code: issueInMessage(message) ? "provider_down" : e instanceof Fail ? e.code : undefined }, status);
+    }
     // sem saldo ou chave recusada no provedor: o cliente vê “tente mais tarde” (os créditos já voltaram) e o dono é avisado
     if (issueInMessage(message)) { console.error("studio-generate", message); return json({ error: customer ? UNAVAILABLE : message, code: "provider_down" }, 503); }
     // o cliente nunca recebe detalhes de provedor ou do servidor
@@ -317,7 +342,7 @@ Deno.serve(async (req) => {
 /** Treinar as ferramentas é só dos administradores: o cliente usa o que foi treinado. */
 const ADMIN_ONLY = new Set(["logo_observe", "ref_observe", "type_read", "type_verify", "type_profile", "train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train", "brand_observe", "brand_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
-const TEXT_ACTIONS = new Set(["thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
+const TEXT_ACTIONS = new Set(["carousel_train", "thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
 const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
 /** ação de imagem → tabela, campo do id e tabela "mãe", que guarda a qualidade escolhida */
 const IMAGE_ROWS: Record<string, [string, string, string]> = {
@@ -488,6 +513,7 @@ async function route(ctx: Ctx, action: string, body: Record<string, unknown>): P
     if (action === "logo_inspect") return await logoInspect(ctx, body);
     if (action === "logo_branding_plan") return await logoBrandingPlan(ctx, body);
     if (action === "logo_branding_image") return await logoBrandingImage(ctx, body);
+    if (action === "carousel_train") return await carouselTrain(ctx, body);
     if (action === "logo_observe") return await refObserve(ctx, body, "logo_ref");
     if (action === "ref_observe") return await refObserve(ctx, body, "reference");
     if (action === "type_read") return await typeRead(ctx, body);
@@ -540,8 +566,9 @@ async function settings(ctx: Ctx) {
 async function download(ctx: Ctx, path: string): Promise<Ref> {
   // o caminho vem de registros que o cliente edita: só vale se for de uma marca dele (ou do treino base)
   if (ctx.brands && !pathAllowed(String(path ?? ""), ctx.brands)) throw new Fail("Arquivo não permitido.", 403, "path_not_allowed");
-  const { data, error } = await ctx.admin.storage.from("studio").download(path);
-  if (error || !data) throw new Fail(`Arquivo não encontrado no Storage: ${path}`, 404);
+  let { data, error } = await ctx.admin.storage.from("studio").download(path);
+  for (let i = 1; i < 3 && (error || !data); i++) { await new Promise((r) => setTimeout(r, 800 * i)); ({ data, error } = await ctx.admin.storage.from("studio").download(path)); }
+  if (error || !data) throw new Fail(`Arquivo não encontrado no Storage: ${path} (${error?.message || "sem resposta"})`, 404);
   const { data: s } = await ctx.admin.storage.from("studio").createSignedUrl(path, 600);
   return { name: path.split("/").pop() ?? "ref.png", mime: data.type || "image/png", bytes: new Uint8Array(await data.arrayBuffer()), url: s?.signedUrl };
 }
@@ -1240,6 +1267,27 @@ async function logoInspect(ctx: Ctx, body: Record<string, unknown>) {
   return { ok: true, inspect, model };
 }
 
+/** treino dos carrosséis inteiro no servidor: análise visual das referências e o documento da marca */
+async function carouselTrain(ctx: Ctx, body: Record<string, unknown>) {
+  const brandId = String(body.brand_id ?? "");
+  const { data: own } = await ctx.asCaller.from("studio_brands").select("id, owner_id, is_base").eq("id", brandId).maybeSingle();
+  if (!own || (ctx.brands && (own.is_base || own.owner_id !== ctx.userId))) throw new Fail("Marca não encontrada.", 404);
+  await ctx.admin.from("studio_brands").update({ training_status: "training" }).eq("id", brandId);
+  let analyzed = false, analysisError: string | null = null;
+  try { await train(ctx, body); analyzed = true; }
+  catch (e) {
+    if (e instanceof Fail && e.code === "no_refs") analysisError = e.message;
+    else { await ctx.admin.from("studio_brands").update({ training_status: "error" }).eq("id", brandId); throw e; }
+  }
+  const { data: brand } = await ctx.admin.from("studio_brands").select("*").eq("id", brandId).single();
+  if (!brand) throw new Fail("Marca não encontrada.", 404);
+  const version = Number(brand.skill_version ?? 0) + 1;
+  const doc = compileSkill(brand as Parameters<typeof compileSkill>[0], version);
+  const { error } = await ctx.admin.from("studio_brands").update({ skill_doc: doc, skill_version: version, training_status: "ready", trained_at: new Date().toISOString(), dirty: false }).eq("id", brandId);
+  if (error) throw new Fail("Não consegui guardar o treino.", 500);
+  return { ok: true, version, analyzed, analysisError };
+}
+
 // ---------- categorias: cada referência é lida e classificada ----------
 async function refObserve(ctx: Ctx, body: Record<string, unknown>, kind: "logo_ref" | "reference") {
   const { brandId } = await typeFolder(ctx, body);
@@ -1247,16 +1295,12 @@ async function refObserve(ctx: Ctx, body: Record<string, unknown>, kind: "logo_r
   const { data: assets } = await ctx.admin.from("studio_assets").select("id, storage_path, meta").eq("brand_id", brandId).eq("kind", kind).in("id", ids);
   const list = assets ?? [];
   if (!list.length) throw new Fail("Nenhuma imagem para analisar.", 400);
-  const content: unknown[] = [{ type: "text", text: observePrompt(list.length, kind === "logo_ref" ? "logo" : "peça") }];
-  for (const a of list) {
-    const { data } = await ctx.admin.storage.from("studio").createSignedUrl(a.storage_path, 600);
-    if (!data?.signedUrl) throw new Fail("Não consegui abrir uma das imagens.", 404);
-    content.push({ type: "image_url", image_url: { url: data.signedUrl, detail: "high" } });
-  }
+  const open = await signedViews(ctx, list);
+  const content: unknown[] = [{ type: "text", text: observePrompt(open.length, kind === "logo_ref" ? "logo" : "peça") }, ...open.map((x) => x.part)];
   const { key, model } = await textKey(ctx);
   let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, OBSERVE_SYSTEM, content, true)); } catch (e) { if (e instanceof Fail) throw e; throw new Fail("A IA devolveu uma análise fora do formato. Tente de novo.", 502); }
-  const obs = sanitizeRefObs(parsed, list.length);
-  for (let i = 0; i < obs.length; i++) await ctx.admin.from("studio_assets").update({ meta: { ...((list[i].meta ?? {}) as Record<string, unknown>), ...obs[i] } }).eq("id", list[i].id);
+  const obs = sanitizeRefObs(parsed, open.length);
+  for (let i = 0; i < obs.length; i++) await ctx.admin.from("studio_assets").update({ meta: { ...((open[i].asset.meta ?? {}) as Record<string, unknown>), ...obs[i] } }).eq("id", open[i].asset.id);
   return { ok: true, observed: obs.length };
 }
 /** as notas da categoria do pedido, do cérebro e da empresa */
@@ -1268,6 +1312,22 @@ async function categoryContext(ctx: Ctx, brandId: string, kind: string, niche: s
 }
 
 // ---------- skill de tipografia ----------
+/** os links das imagens, com nova tentativa; a que não abrir fica de fora do lote */
+async function signedViews<T extends { id: string; storage_path: string; meta?: unknown }>(ctx: Ctx, list: T[]) {
+  const out: { asset: T; part: unknown }[] = [];
+  let why = "";
+  for (const asset of list) {
+    for (let i = 0; i < 3; i++) {
+      const { data, error } = await ctx.admin.storage.from("studio").createSignedUrl(asset.storage_path, 900);
+      if (data?.signedUrl) { out.push({ asset, part: { type: "image_url", image_url: { url: data.signedUrl, detail: "high" } } }); break; }
+      why = `${asset.storage_path}: ${error?.message || "sem resposta do armazenamento"}`;
+      if (i === 2) console.warn("imagem não abriu", why);
+      else await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+    }
+  }
+  if (!out.length) throw new Fail(`Não consegui abrir a imagem agora (${why}).`, 503);
+  return out;
+}
 const SHEET_NOTE = "\n\n# AMOSTRA DE LETRAS\nA ÚLTIMA imagem anexada é uma amostra desenhada com as fontes reais deste trabalho. Escreva as palavras com exatamente essas formas de letra (mesma família, peso, curvas e terminais). Ela é só amostra: não copie o fundo, o layout, as palavras de exemplo nem o alfabeto.";
 /** a amostra de letras desenhada no navegador (data URL), já conferida */
 function fontSheetRef(raw: unknown): Ref | null {
@@ -1286,20 +1346,21 @@ async function typeRead(ctx: Ctx, body: Record<string, unknown>) {
   const { brandId, kind } = await typeFolder(ctx, body);
   if (!kind) throw new Fail("Tipo de treino inválido.", 400);
   const ids = (Array.isArray(body.asset_ids) ? body.asset_ids : []).map(String).slice(0, 6);
-  const { data: assets } = await ctx.admin.from("studio_assets").select("id, storage_path").eq("brand_id", brandId).eq("kind", kind).in("id", ids);
+  const { data: assets } = await ctx.admin.from("studio_assets").select("id, storage_path, meta").eq("brand_id", brandId).eq("kind", kind).in("id", ids);
   const list = assets ?? [];
   if (!list.length) throw new Fail("Nenhuma imagem para ler.", 400);
-  const content: unknown[] = [{ type: "text", text: typeReadPrompt(list.length, kind) }];
-  for (const a of list) {
-    const { data } = await ctx.admin.storage.from("studio").createSignedUrl(a.storage_path, 600);
-    if (!data?.signedUrl) throw new Fail("Não consegui abrir uma das imagens.", 404);
-    content.push({ type: "image_url", image_url: { url: data.signedUrl, detail: "high" } });
-  }
+  const open = await signedViews(ctx, list);
+  const content: unknown[] = [{ type: "text", text: typeReadPrompt(open.length, kind) }, ...open.map((x) => x.part)];
   const { key, model } = await textKey(ctx);
   let parsed: unknown; try { parsed = JSON.parse(await chat(key, model, TYPE_SKILL, content, true)); } catch (e) { if (e instanceof Fail) throw e; throw new Fail("A IA devolveu a leitura fora do formato. Tente de novo.", 502); }
-  const reads = sanitizeTypeReads(parsed, list.length);
-  for (let i = 0; i < reads.length; i++) await ctx.admin.from("studio_assets").update({ type_read: reads[i] }).eq("id", list[i].id);
-  return { ok: true, reads: reads.map((r, i) => ({ id: list[i].id, ...r })) };
+  const reads = sanitizeTypeReads(parsed, open.length);
+  for (let i = 0; i < reads.length; i++) {
+    const a = open[i].asset, r = reads[i], meta = (a.meta ?? null) as Record<string, unknown> | null;
+    // nas thumbnails a leitura também alimenta o perfil de fontes do manual (sem depender da folha desenhada na tela)
+    const fm = kind === "thumb_ref" && meta && !meta.font_match && r.main ? { meta: { ...meta, font_match: { family: r.main.family, weight: r.main.weight, cls: r.main.cls, case: r.main.case || "mixed", width: r.main.width, contrast: r.main.contrast, serif: "", confidence: 0.5, alts: [], text: r.sample, note: "lida pela skill de tipografia", uncertain: true } } } : {};
+    await ctx.admin.from("studio_assets").update({ type_read: r, ...fm }).eq("id", a.id);
+  }
+  return { ok: true, reads: reads.map((r, i) => ({ id: open[i].asset.id, ...r })) };
 }
 /** o resultado da conferência pela folha de fontes (o leitor de fontes) entra na leitura da imagem */
 async function typeVerify(ctx: Ctx, body: Record<string, unknown>) {

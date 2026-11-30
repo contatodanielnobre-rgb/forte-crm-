@@ -12,3 +12,7 @@ verify_jwt = false
 
 [functions.kreator-fix]
 verify_jwt = false
+
+# fila de treinos: confere o login da pessoa ou o segredo próprio
+[functions.training-worker]
+verify_jwt = false
