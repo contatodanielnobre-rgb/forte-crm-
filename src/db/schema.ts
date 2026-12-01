@@ -208,9 +208,26 @@ export const appointments = pgTable("appointments", {
   ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
   clientId: text("client_id").references(() => clients.id, { onDelete: "cascade" }),
   leadId: text("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  // Google Agenda (sincronização CRM → Google): evento criado na agenda de googleUserId
+  googleEventId: text("google_event_id"),
+  googleUserId: text("google_user_id"),
+  googleSyncError: text("google_sync_error"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index("appointments_start_idx").on(t.startAt), index("appointments_owner_idx").on(t.ownerId)]);
+
+/** Conta Google conectada por usuário (OAuth). Tokens criptografados com AUTH_SECRET. */
+export const googleAccounts = pgTable("google_accounts", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  refreshToken: text("refresh_token").notNull(),
+  accessToken: text("access_token"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  calendarId: text("calendar_id").notNull().default("primary"),
+  lastError: text("last_error"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 export const meetings = pgTable("meetings", {
   id: id(),

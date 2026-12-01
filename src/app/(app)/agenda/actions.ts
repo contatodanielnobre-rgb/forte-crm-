@@ -8,6 +8,7 @@ import { can } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { setAppointmentStatus } from "@/lib/services/appointments";
+import { syncAppointment, removeAppointmentEvent } from "@/lib/google/calendar";
 import { optStr, intField, fd as toObj } from "@/lib/zod";
 
 const reval = (clientId?: string | null) => { ["/agenda", "/reunioes", "/dashboard", "/ranking", "/pipeline", "/jornada"].forEach((p) => revalidatePath(p)); if (clientId) revalidatePath(`/clientes/${clientId}`); };
@@ -28,6 +29,7 @@ export async function createAppointment(fd: FormData) {
   const ownerId = can(user.role, "clients.viewAll") ? p.data.ownerId ?? user.id : user.id;
   const [ap] = await db.insert(t.appointments).values({ ...p.data, ownerId }).returning();
   if (ownerId !== user.id) await notify([ownerId], "Novo compromisso atribuído", `${ap.title} — ${ap.startAt.toLocaleString("pt-BR")}`, "/agenda");
+  await syncAppointment(ap.id);
   await audit(user.id, "create", "appointment", ap.id, `Compromisso "${ap.title}" criado`);
   reval(ap.clientId);
 }
@@ -36,11 +38,13 @@ export async function updateAppointment(id: string, fd: FormData) {
   const p = schema.safeParse(toObj(fd)); if (!p.success) throw new Error(p.error.issues[0].message);
   const ownerId = can(user.role, "clients.viewAll") ? p.data.ownerId ?? ap.ownerId : ap.ownerId;
   await db.update(t.appointments).set({ ...p.data, ownerId }).where(eq(t.appointments.id, id));
+  await syncAppointment(id);
   await audit(user.id, "update", "appointment", id, `Compromisso "${p.data.title}" atualizado`);
   reval(ap.clientId);
 }
 export async function deleteAppointment(id: string) {
   const { user, ap } = await assertAppt(id);
+  await removeAppointmentEvent(ap);
   await db.delete(t.appointments).where(eq(t.appointments.id, id));
   await audit(user.id, "delete", "appointment", id, `Compromisso "${ap.title}" excluído`);
   reval(ap.clientId);

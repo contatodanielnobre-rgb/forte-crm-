@@ -2,12 +2,14 @@ import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import { awardPoints, revokePoints } from "./ranking";
 import { audit } from "@/lib/audit";
+import { syncAppointment } from "@/lib/google/calendar";
 
 /** Atualiza status de compromisso aplicando pontuação de reunião comercial realizada. */
 export async function setAppointmentStatus(id: string, status: "AGENDADO" | "REALIZADO" | "CANCELADO" | "NAO_COMPARECEU", actorId: string) {
   const ap = await db.query.appointments.findFirst({ where: eq(t.appointments.id, id), with: { type: true } });
   if (!ap) throw new Error("Compromisso não encontrado.");
   await db.update(t.appointments).set({ status }).where(eq(t.appointments.id, id));
+  await syncAppointment(id);
   if (ap.type?.isCommercial) {
     if (status === "REALIZADO") await awardPoints(ap.ownerId, "REUNIAO_COMERCIAL", id, `Reunião comercial realizada: ${ap.title}`, ap.startAt);
     else await revokePoints(ap.ownerId, "REUNIAO_COMERCIAL", id);
