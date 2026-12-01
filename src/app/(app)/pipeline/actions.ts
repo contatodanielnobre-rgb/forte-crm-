@@ -10,6 +10,7 @@ import { moveLeadToStage, stageByFlag } from "@/lib/services/leads";
 import { notify } from "@/lib/notify";
 
 import { optStr, optEmail, optDate, money, intField, fd as toObj } from "@/lib/zod";
+import { syncAppointment } from "@/lib/google/calendar";
 const leadSchema = z.object({
   name: z.string().min(2, "Informe o nome do lead"),
   company: optStr, phone: optStr, email: optEmail, segment: optStr,
@@ -90,7 +91,8 @@ export async function scheduleActivity(leadId: string, fd: FormData) {
   const { user, lead } = await assertLeadAccess(leadId);
   const p = z.object({ title: z.string().min(2), startAt: z.string().min(1).transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr }).safeParse(toObj(fd));
   if (!p.success) throw new Error("Preencha título e data.");
-  await db.insert(t.appointments).values({ ...p.data, leadId, ownerId: lead.ownerId ?? user.id });
+  const [ap] = await db.insert(t.appointments).values({ ...p.data, leadId, ownerId: lead.ownerId ?? user.id }).returning({ id: t.appointments.id });
+  await syncAppointment(ap.id);
   await db.update(t.leads).set({ nextActivityAt: p.data.startAt }).where(eq(t.leads.id, leadId));
   await db.insert(t.interactions).values({ leadId, userId: user.id, type: "sistema", content: `Atividade agendada: ${p.data.title}` });
   // Move automaticamente para "Reunião Agendada" se estiver em etapa anterior

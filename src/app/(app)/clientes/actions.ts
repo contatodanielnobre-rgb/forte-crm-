@@ -12,6 +12,7 @@ import { optStr, optEmail, optDate, money, intField, fd as toObj } from "@/lib/z
 import { createJourneyForClient, setStepStatus, weeklyDates } from "@/lib/services/journey";
 import { generateInstallments, recalcInstallmentStatuses } from "@/lib/services/finance";
 import type { JourneyKey } from "@/db/schema";
+import { syncAppointment, syncAppointments, removeAppointmentEvent } from "@/lib/google/calendar";
 
 const reval = (id?: string) => { revalidatePath("/clientes"); if (id) revalidatePath(`/clientes/${id}`); revalidatePath("/jornada"); revalidatePath("/financeiro"); revalidatePath("/dashboard"); revalidatePath("/agenda"); revalidatePath("/reunioes"); };
 
@@ -62,6 +63,8 @@ export async function updateClient(clientId: string, fd: FormData) {
 
 export async function deleteClient(clientId: string) {
   const user = await requirePermission("settings.manage");
+  // compromissos do cliente são excluídos em cascata → remove antes os eventos do Google Agenda
+  for (const a of await db.select({ googleEventId: t.appointments.googleEventId, googleUserId: t.appointments.googleUserId }).from(t.appointments).where(eq(t.appointments.clientId, clientId))) await removeAppointmentEvent(a);
   const [c] = await db.delete(t.clients).where(eq(t.clients.id, clientId)).returning();
   await audit(user.id, "delete", "client", clientId, `Cliente ${c?.name} excluído`);
   reval();
@@ -155,7 +158,8 @@ export async function generateWeeklyMeetings(clientId: string, fd: FormData) {
   if (!p.success) throw new Error("Dados inválidos.");
   const type = await db.query.appointmentTypes.findFirst({ where: eq(t.appointmentTypes.name, "Reunião semanal com cliente") });
   const dates = weeklyDates(p.data.startFrom ?? new Date(), p.data.weekday, p.data.hour, Math.min(26, Math.max(1, p.data.weeks)));
-  await db.insert(t.appointments).values(dates.map((startAt) => ({ title: `Reunião semanal — ${client.name}`, startAt, durationMin: 45, typeId: type?.id, ownerId: p.data.ownerId ?? client.ownerId, clientId, link: p.data.link })));
+  const created = await db.insert(t.appointments).values(dates.map((startAt) => ({ title: `Reunião semanal — ${client.name}`, startAt, durationMin: 45, typeId: type?.id, ownerId: p.data.ownerId ?? client.ownerId, clientId, link: p.data.link }))).returning({ id: t.appointments.id });
+  await syncAppointments(created.map((c) => c.id));
   await db.update(t.journeySteps).set({ status: "EM_ANDAMENTO", data: { weekday: p.data.weekday, hour: p.data.hour } }).where(and(eq(t.journeySteps.clientId, clientId), eq(t.journeySteps.key, "REUNIOES_SEMANAIS"), eq(t.journeySteps.status, "PENDENTE")));
   await audit(user.id, "create", "appointment", clientId, `${dates.length} reuniões semanais criadas para ${client.name}`);
   await notify([p.data.ownerId ?? client.ownerId], "Calendário de reuniões semanais criado", `${dates.length} reuniões para ${client.name}`, `/clientes/${clientId}?aba=reunioes`);
@@ -167,7 +171,8 @@ export async function createClientAppointment(clientId: string, fd: FormData) {
   const { user, client } = await assertClientAccess(clientId, "clients.view");
   const p = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr }).safeParse(toObj(fd));
   if (!p.success) throw new Error(p.error.issues[0].message);
-  await db.insert(t.appointments).values({ ...p.data, clientId, ownerId: p.data.ownerId ?? client.ownerId ?? user.id });
+  const [ap] = await db.insert(t.appointments).values({ ...p.data, clientId, ownerId: p.data.ownerId ?? client.ownerId ?? user.id }).returning({ id: t.appointments.id });
+  await syncAppointment(ap.id);
   await audit(user.id, "create", "appointment", clientId, `Compromisso "${p.data.title}" criado`);
   reval(clientId);
 }

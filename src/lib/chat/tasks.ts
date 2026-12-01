@@ -8,6 +8,7 @@ import { moveLeadToStage } from "@/lib/services/leads";
 import { sendChatMessage, WindowClosedError } from "./messages";
 import { WhatsAppApiError, WhatsAppNotConfigured } from "./cloud-api";
 import { logInteraction } from "./core";
+import { syncAppointment } from "@/lib/google/calendar";
 
 export type ChatTaskType = (typeof t.chatTaskTypeEnum.enumValues)[number];
 export type ChatTaskStatus = (typeof t.chatTaskStatusEnum.enumValues)[number];
@@ -68,6 +69,7 @@ async function createMeeting(task: Task, actorId: string) {
   const types = await db.select().from(t.appointmentTypes);
   const type = (task.clientId ? types.find((x) => x.name === "Reunião semanal com cliente") : types.find((x) => x.isCommercial)) ?? types[0];
   const [ap] = await db.insert(t.appointments).values({ title: task.title, description: task.description, startAt: task.runAt, ownerId: task.assigneeId, leadId: task.leadId, clientId: task.clientId, typeId: type?.id ?? null }).returning();
+  await syncAppointment(ap.id);
   await logInteraction({ leadId: task.leadId, clientId: task.clientId }, actorId, `Reunião agendada: ${task.title} (${format(task.runAt, "dd/MM/yyyy 'às' HH:mm")})`, "reuniao").catch(() => {});
   // mesma automação do pipeline: reunião comercial agendada move o lead para "Reunião Agendada" se estiver antes
   if (type?.isCommercial && task.leadId) {
@@ -82,14 +84,14 @@ export async function updateChatTask(task: Task, i: TaskInput) {
   if (!["AGENDADA", "AGUARDANDO_ENVIO_MANUAL", "FALHOU"].includes(task.status)) throw new Error("Só é possível editar tarefas que ainda não foram executadas.");
   await db.update(t.chatScheduledTasks).set({ ...i, title: i.title.trim(), status: "AGENDADA", nextAttemptAt: null, lastError: null, remindedAt: null }).where(eq(t.chatScheduledTasks.id, task.id));
   if (task.taskId) await db.update(t.tasks).set({ title: `${typeLabel(i.type)}: ${i.title.trim()}`, description: i.description ?? null, dueAt: i.runAt, assigneeId: i.assigneeId, status: "PENDENTE", completedAt: null }).where(eq(t.tasks.id, task.taskId));
-  if (task.appointmentId) await db.update(t.appointments).set({ title: i.title.trim(), startAt: i.runAt, ownerId: i.assigneeId, description: i.description ?? null }).where(eq(t.appointments.id, task.appointmentId));
+  if (task.appointmentId) { await db.update(t.appointments).set({ title: i.title.trim(), startAt: i.runAt, ownerId: i.assigneeId, description: i.description ?? null }).where(eq(t.appointments.id, task.appointmentId)); await syncAppointment(task.appointmentId); }
 }
 
 export async function cancelChatTask(task: Task, actorId: string) {
   const [u] = await db.update(t.chatScheduledTasks).set({ status: "CANCELADA", executedAt: new Date() }).where(and(eq(t.chatScheduledTasks.id, task.id), inArray(t.chatScheduledTasks.status, ["AGENDADA", "AGUARDANDO_ENVIO_MANUAL", "FALHOU"]))).returning();
   if (!u) throw new Error("Esta tarefa não pode mais ser cancelada (já executada ou em processamento).");
   if (task.taskId) await db.delete(t.tasks).where(eq(t.tasks.id, task.taskId));
-  if (task.appointmentId) await db.update(t.appointments).set({ status: "CANCELADO" }).where(eq(t.appointments.id, task.appointmentId));
+  if (task.appointmentId) { await db.update(t.appointments).set({ status: "CANCELADO" }).where(eq(t.appointments.id, task.appointmentId)); await syncAppointment(task.appointmentId); }
   await logInteraction({ leadId: task.leadId, clientId: task.clientId }, actorId, `Tarefa cancelada no FORTE CHAT: ${typeLabel(task.type)} — ${task.title}`, "sistema").catch(() => {});
 }
 
@@ -98,7 +100,7 @@ export async function completeChatTask(task: Task, actorId: string, note?: strin
   const [u] = await db.update(t.chatScheduledTasks).set({ status: "CONCLUIDA", executedAt: new Date(), lastError: note ?? task.lastError }).where(and(eq(t.chatScheduledTasks.id, task.id), inArray(t.chatScheduledTasks.status, ["AGENDADA", "AGUARDANDO_ENVIO_MANUAL", "FALHOU"]))).returning();
   if (!u) throw new Error("Esta tarefa já foi finalizada.");
   if (task.taskId) await db.update(t.tasks).set({ status: "CONCLUIDA", completedAt: new Date() }).where(eq(t.tasks.id, task.taskId));
-  if (task.appointmentId) await db.update(t.appointments).set({ status: "REALIZADO" }).where(eq(t.appointments.id, task.appointmentId));
+  if (task.appointmentId) { await db.update(t.appointments).set({ status: "REALIZADO" }).where(eq(t.appointments.id, task.appointmentId)); await syncAppointment(task.appointmentId); }
   const label = isSendType(task.type) ? `${typeLabel(task.type)} registrado como concluído fora do sistema` : DONE_LABEL[task.type] ?? "Atividade concluída";
   await logInteraction({ leadId: task.leadId, clientId: task.clientId }, actorId, `${label}: ${task.title}${note ? ` — ${note}` : ""}`, task.type === "LIGACAO" ? "ligacao" : task.type === "REUNIAO" ? "reuniao" : "sistema").catch(() => {});
   await spawnNext(u);

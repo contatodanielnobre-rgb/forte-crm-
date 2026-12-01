@@ -48,6 +48,19 @@ Usuários demo usam a senha `demo1234` (ex.: `rafael.demo@fortecompany.com.br` �
 
 Qualquer outro host Node (Railway, Render, VPS com `npm run build && npm start`) funciona da mesma forma.
 
+## Google Agenda (CRM → Google)
+
+Cada usuário conecta a própria conta em **Meu perfil → Google Agenda**. A partir daí, todo compromisso em que ele é o responsável (Agenda, Pipeline, Clientes, reuniões semanais, FORTE CHAT) é criado/atualizado/removido na agenda do Google dele. Compromissos sem link ganham um **link do Google Meet** automaticamente, que volta para o campo "Link da reunião" no CRM. A sincronização é de mão única: alterações feitas no Google não voltam para o CRM. Falhas de sincronização nunca impedem salvar no CRM.
+
+Configuração (uma vez, pelo administrador):
+
+1. No [Google Cloud Console](https://console.cloud.google.com/), crie um projeto e ative a **Google Calendar API**.
+2. Em **APIs e serviços → Tela de consentimento OAuth**, configure o app (tipo *Externo*), adicione o escopo `.../auth/calendar.events` e, enquanto estiver em modo *Teste*, cadastre os e-mails da equipe como usuários de teste.
+3. Em **Credenciais → Criar credenciais → ID do cliente OAuth → Aplicativo da Web**, adicione o URI de redirecionamento `https://SEU-DOMINIO/api/google/callback`.
+4. Na Vercel, cadastre `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` (e, se usar domínio próprio, `APP_URL`) e faça um novo deploy.
+
+Os tokens ficam no banco criptografados (AES-256-GCM, chave derivada do `AUTH_SECRET`).
+
 ## Estrutura
 
 ```
