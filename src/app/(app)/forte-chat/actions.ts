@@ -14,6 +14,7 @@ import { canUseMedia } from "@/lib/chat/media-access";
 import { moveLead } from "../pipeline/actions";
 import { stageByFlag } from "@/lib/services/leads";
 import { num } from "@/lib/format";
+import { parseLocalDateTime } from "@/lib/tz";
 
 const reval = () => { revalidatePath("/forte-chat"); revalidatePath("/forte-chat/tarefas"); revalidatePath("/agenda"); };
 
@@ -228,7 +229,7 @@ export async function deleteChatMessage(messageId: string) {
 // ───────────── Tarefas agendadas ─────────────
 const taskSchema = z.object({
   title: z.string().trim().min(2, "Informe o nome da tarefa"), type: z.enum(TASK_TYPES.map((x) => x.key) as [ChatTaskType, ...ChatTaskType[]]),
-  runAt: z.string().min(1, "Informe data e horário").transform((v) => new Date(v)), description: z.string().optional().nullable().transform((v) => v?.trim() || null),
+  runAt: z.string().min(1, "Informe data e horário").transform((v) => parseLocalDateTime(v)), description: z.string().optional().nullable().transform((v) => v?.trim() || null),
   recurrence: z.enum(["NONE", "DAILY", "WEEKLY", "MONTHLY"]).default("NONE"), assigneeId: z.string().optional().nullable(), mediaId: z.string().optional().nullable().transform((v) => v || null),
   conversationId: z.string().optional().nullable().transform((v) => v || null), contact: z.string().optional().nullable(), // "lead:ID" | "cliente:ID"
 });

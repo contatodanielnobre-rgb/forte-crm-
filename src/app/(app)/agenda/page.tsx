@@ -5,11 +5,13 @@ import { requirePage } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui";
 import { Calendar } from "./calendar";
+import { GoogleConnect } from "./google-connect";
+import { getAccount, googleConfigured } from "@/lib/google/calendar";
 
 export const metadata = { title: "Agenda" };
 export const dynamic = "force-dynamic";
 
-export default async function AgendaPage({ searchParams }: { searchParams: Promise<{ v?: string; d?: string; u?: string }> }) {
+export default async function AgendaPage({ searchParams }: { searchParams: Promise<{ v?: string; d?: string; u?: string; google?: string }> }) {
   const user = await requirePage("agenda.view");
   const sp = await searchParams;
   const view = (sp.v as "dia" | "semana" | "mes") || "semana";
@@ -29,6 +31,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const ctConds = [gte(t.chatScheduledTasks.runAt, range[0]), lte(t.chatScheduledTasks.runAt, range[1]), inArray(t.chatScheduledTasks.status, ["AGENDADA", "EM_PROCESSAMENTO", "AGUARDANDO_ENVIO_MANUAL", "FALHOU", "ENVIADA", "CONCLUIDA"])];
   if (!can(user.role, "chat.viewAll")) ctConds.push(eq(t.chatScheduledTasks.assigneeId, user.id)); else if (sp.u) ctConds.push(eq(t.chatScheduledTasks.assigneeId, sp.u));
   const chatTasks = can(user.role, "chat.view") ? await db.query.chatScheduledTasks.findMany({ where: and(...ctConds), orderBy: [asc(t.chatScheduledTasks.runAt)], columns: { id: true, title: true, type: true, status: true, runAt: true, conversationId: true, appointmentId: true }, with: { lead: { columns: { name: true } }, client: { columns: { name: true } }, assignee: { columns: { name: true } } } }) : [];
+  const gAcc = googleConfigured() ? await getAccount(user.id) : undefined;
   const prev = view === "dia" ? subDays(date, 1) : view === "semana" ? subWeeks(date, 1) : subMonths(date, 1);
   const next = view === "dia" ? addDays(date, 1) : view === "semana" ? addWeeks(date, 1) : addMonths(date, 1);
   const now = new Date();
@@ -36,7 +39,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const late = appts.filter((a) => a.status === "AGENDADO" && a.startAt < now).length;
   return (
     <div>
-      <PageHeader title="Agenda" subtitle={`${appts.length} compromissos no período${soon ? ` · ${soon} nas próximas 2h` : ""}${late ? ` · ${late} atrasados sem status` : ""}`} />
+      <PageHeader title="Agenda" subtitle={`${appts.length} compromissos no período${soon ? ` · ${soon} nas próximas 2h` : ""}${late ? ` · ${late} atrasados sem status` : ""}`} actions={<GoogleConnect email={gAcc?.email ?? null} configured={googleConfigured()} status={sp.google} />} />
       <Calendar view={view} date={date.toISOString()} prev={prev.toISOString()} next={next.toISOString()} appts={JSON.parse(JSON.stringify(appts))} users={users} types={types} clients={clients} leads={leads} canAssign={viewAll} currentUserId={user.id} selectedUser={sp.u ?? ""} chatTasks={JSON.parse(JSON.stringify(chatTasks.filter((c) => !c.appointmentId)))} />
     </div>
   );

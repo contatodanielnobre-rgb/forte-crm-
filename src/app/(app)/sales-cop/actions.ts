@@ -15,6 +15,7 @@ import { runRoutine } from "@/lib/salescop/routine";
 import { getSalesCopSettings, saveSalesCopSettings, ROUTINE_STEPS, HEALTH_CRITERIA, type SalesCopSettings, type RoutineStepKey, type AutonomyMode } from "@/lib/salescop/settings";
 import { sendWhatsAppText } from "@/lib/salescop/whatsapp";
 import { logExecution } from "@/lib/salescop/log";
+import { parseLocalDateTime } from "@/lib/tz";
 
 const reval = () => ["/sales-cop", "/sales-cop/plano", "/sales-cop/fiscalizacao", "/sales-cop/equipe", "/sales-cop/gargalos", "/sales-cop/relatorios", "/sales-cop/configuracoes", "/dashboard", "/pipeline", "/agenda"].forEach((p) => revalidatePath(p));
 
@@ -72,7 +73,7 @@ export async function updatePlanItem(itemId: string, fd: FormData) {
   if (o.assigneeId !== undefined) patch.assigneeId = o.assigneeId || null;
   if (o.title) patch.title = o.title.slice(0, 200);
   if (o.recommendedTime !== undefined) patch.recommendedTime = o.recommendedTime || null;
-  if (o.dueAt) patch.dueAt = new Date(o.dueAt);
+  if (o.dueAt) patch.dueAt = parseLocalDateTime(o.dueAt);
   await db.update(t.aiPlanItems).set(patch).where(eq(t.aiPlanItems.id, itemId));
   const item = await db.query.aiPlanItems.findFirst({ where: eq(t.aiPlanItems.id, itemId) });
   if (item?.taskId) await db.update(t.tasks).set({ title: item.title, priority: item.priority, assigneeId: item.assigneeId, dueAt: item.dueAt }).where(eq(t.tasks.id, item.taskId));
@@ -110,7 +111,7 @@ export async function addPlanItem(planId: string, fd: FormData) {
   const plan = await db.query.aiActionPlans.findFirst({ where: eq(t.aiActionPlans.id, planId), with: { items: { columns: { order: true } } } });
   if (!plan) throw new Error("Plano não encontrado.");
   const order = Math.max(0, ...plan.items.map((i) => i.order)) + 1;
-  const [item] = await db.insert(t.aiPlanItems).values({ planId, order, title: o.title.trim(), description: o.description || null, justification: "Adicionada manualmente pelo gestor.", priority: (o.priority as "URGENTE" | "ALTA" | "MEDIA" | "BAIXA") || "MEDIA", recommendedTime: o.recommendedTime || null, dueAt: o.dueAt ? new Date(o.dueAt) : null, assigneeId: o.assigneeId || null, leadId: o.leadId || null, status: plan.status === "APROVADO" ? "APROVADO" : "PENDENTE" }).returning();
+  const [item] = await db.insert(t.aiPlanItems).values({ planId, order, title: o.title.trim(), description: o.description || null, justification: "Adicionada manualmente pelo gestor.", priority: (o.priority as "URGENTE" | "ALTA" | "MEDIA" | "BAIXA") || "MEDIA", recommendedTime: o.recommendedTime || null, dueAt: o.dueAt ? parseLocalDateTime(o.dueAt) : null, assigneeId: o.assigneeId || null, leadId: o.leadId || null, status: plan.status === "APROVADO" ? "APROVADO" : "PENDENTE" }).returning();
   if (plan.status === "APROVADO") {
     const settings = await getSalesCopSettings();
     if (settings.mode !== "OBSERVADOR") { const [task] = await db.insert(t.tasks).values({ title: item.title, description: item.description, dueAt: item.dueAt, assigneeId: item.assigneeId ?? user.id, leadId: item.leadId, priority: item.priority, source: "salescop", planItemId: item.id }).returning(); await db.update(t.aiPlanItems).set({ taskId: task.id }).where(eq(t.aiPlanItems.id, item.id)); if (item.assigneeId) await notify([item.assigneeId], "SALES COP AI: nova atividade", item.title, "/sales-cop/plano"); }

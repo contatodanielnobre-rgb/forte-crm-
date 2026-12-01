@@ -1,8 +1,9 @@
-import { addDays, addWeeks, setDay, startOfDay } from "date-fns";
+import { addDays, startOfDay } from "date-fns";
 import { and, eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import type { JourneyKey } from "@/db/schema";
 import { getSetting } from "@/lib/bootstrap";
+import { parseLocalDateTime, toLocalIso } from "@/lib/tz";
 
 export const JOURNEY_STEPS: { key: JourneyKey; label: string; short: string; recurring?: boolean; description: string }[] = [
   { key: "GRUPO_CRIADO", label: "Grupo criado", short: "Grupo", description: "Criação do grupo de WhatsApp com o cliente" },
@@ -44,7 +45,11 @@ export async function setStepStatus(clientId: string, key: JourneyKey, status: "
 
 /** Gera o calendário de reuniões semanais (próximas N semanas) para um cliente. */
 export function weeklyDates(from: Date, weekday: number, hour: number, weeks: number) {
-  const first = setDay(startOfDay(from), weekday, { weekStartsOn: 0 });
-  const start = first < from ? addWeeks(first, 1) : first;
-  return Array.from({ length: weeks }, (_, i) => { const d = addWeeks(start, i); d.setHours(hour, 0, 0, 0); return d; });
+  // calcula no fuso da operação (APP_TZ), não no fuso do servidor
+  const [y, m, d] = toLocalIso(from).slice(0, 10).split("-").map(Number);
+  const day0 = new Date(Date.UTC(y, m - 1, d)); // "dia de parede" como data UTC pura
+  const first = new Date(day0); first.setUTCDate(day0.getUTCDate() + ((weekday - day0.getUTCDay() + 7) % 7));
+  const at = (base: Date, addW: number) => { const x = new Date(base); x.setUTCDate(base.getUTCDate() + addW * 7); return parseLocalDateTime(`${x.toISOString().slice(0, 10)}T${String(hour).padStart(2, "0")}:00`); };
+  const offset = at(first, 0) < from ? 1 : 0;
+  return Array.from({ length: weeks }, (_, i) => at(first, i + offset));
 }

@@ -9,6 +9,8 @@ import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { setAppointmentStatus } from "@/lib/services/appointments";
 import { optStr, intField, fd as toObj } from "@/lib/zod";
+import { parseLocalDateTime } from "@/lib/tz";
+import { syncAppointment, removeAppointmentEvent } from "@/lib/google/calendar";
 
 const reval = (clientId?: string | null) => { ["/agenda", "/reunioes", "/dashboard", "/ranking", "/pipeline", "/jornada"].forEach((p) => revalidatePath(p)); if (clientId) revalidatePath(`/clientes/${clientId}`); };
 
@@ -20,7 +22,7 @@ async function assertAppt(id: string) {
   return { user, ap };
 }
 
-const schema = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr, clientId: optStr, leadId: optStr });
+const schema = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => parseLocalDateTime(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr, clientId: optStr, leadId: optStr });
 
 export async function createAppointment(fd: FormData) {
   const user = await requirePermission("agenda.view");
@@ -29,6 +31,7 @@ export async function createAppointment(fd: FormData) {
   const [ap] = await db.insert(t.appointments).values({ ...p.data, ownerId }).returning();
   if (ownerId !== user.id) await notify([ownerId], "Novo compromisso atribuído", `${ap.title} — ${ap.startAt.toLocaleString("pt-BR")}`, "/agenda");
   await audit(user.id, "create", "appointment", ap.id, `Compromisso "${ap.title}" criado`);
+  await syncAppointment(ap.id);
   reval(ap.clientId);
 }
 export async function updateAppointment(id: string, fd: FormData) {
@@ -37,10 +40,12 @@ export async function updateAppointment(id: string, fd: FormData) {
   const ownerId = can(user.role, "clients.viewAll") ? p.data.ownerId ?? ap.ownerId : ap.ownerId;
   await db.update(t.appointments).set({ ...p.data, ownerId }).where(eq(t.appointments.id, id));
   await audit(user.id, "update", "appointment", id, `Compromisso "${p.data.title}" atualizado`);
+  await syncAppointment(id);
   reval(ap.clientId);
 }
 export async function deleteAppointment(id: string) {
   const { user, ap } = await assertAppt(id);
+  await removeAppointmentEvent(ap);
   await db.delete(t.appointments).where(eq(t.appointments.id, id));
   await audit(user.id, "delete", "appointment", id, `Compromisso "${ap.title}" excluído`);
   reval(ap.clientId);
@@ -48,6 +53,7 @@ export async function deleteAppointment(id: string) {
 export async function changeAppointmentStatus(id: string, status: "AGENDADO" | "REALIZADO" | "CANCELADO" | "NAO_COMPARECEU") {
   const { user, ap } = await assertAppt(id);
   await setAppointmentStatus(id, status, user.id);
+  await syncAppointment(id);
   reval(ap.clientId);
 }
 
@@ -62,7 +68,7 @@ export async function saveMinutes(appointmentId: string, fd: FormData) {
   if (ap.status !== "REALIZADO") await setAppointmentStatus(appointmentId, "REALIZADO", user.id);
   // tarefas: linhas "título | responsávelId | yyyy-mm-dd"
   const rows: { title: string; assigneeId: string | null; dueAt: Date | null }[] = [];
-  for (let i = 0; i < 8; i++) if (o[`task${i}`]?.trim()) rows.push({ title: o[`task${i}`].trim(), assigneeId: o[`assignee${i}`] || null, dueAt: o[`due${i}`] ? new Date(o[`due${i}`]) : null });
+  for (let i = 0; i < 8; i++) if (o[`task${i}`]?.trim()) rows.push({ title: o[`task${i}`].trim(), assigneeId: o[`assignee${i}`] || null, dueAt: o[`due${i}`] ? parseLocalDateTime(o[`due${i}`]) : null });
   if (rows.length) {
     await db.insert(t.tasks).values(rows.map((r) => ({ ...r, clientId: ap.clientId, meetingId })));
     for (const r of rows) if (r.assigneeId && r.assigneeId !== user.id) await notify([r.assigneeId], "Nova tarefa da reunião", r.title, ap.clientId ? `/clientes/${ap.clientId}?aba=tarefas` : "/reunioes");

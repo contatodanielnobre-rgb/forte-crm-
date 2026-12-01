@@ -12,7 +12,7 @@ import { ActionForm } from "@/components/action-form";
 import { MeetingRow, type ApptRow } from "@/components/meeting-row";
 import { createAppointment, updateAppointment } from "./actions";
 
-type A = ApptRow & { startAt: Date | string; ownerId?: string | null; clientId?: string | null; leadId?: string | null; typeId?: string | null; owner: { id: string; name: string } | null; client: { id: string; name: string } | null; lead: { id: string; name: string } | null };
+type A = ApptRow & { startAt: Date | string; googleEventId?: string | null; googleSyncError?: string | null; ownerId?: string | null; clientId?: string | null; leadId?: string | null; typeId?: string | null; owner: { id: string; name: string } | null; client: { id: string; name: string } | null; lead: { id: string; name: string } | null };
 type Opt = { id: string; name: string };
 export type ChatTaskChip = { id: string; title: string; type: string; status: string; runAt: string; conversationId: string | null; lead: { name: string } | null; client: { name: string } | null; assignee: { name: string } | null };
 type Props = { chatTasks?: ChatTaskChip[]; view: "dia" | "semana" | "mes"; date: string; prev: string; next: string; appts: A[]; users: Opt[]; types: (Opt & { color: string })[]; clients: Opt[]; leads: Opt[]; canAssign: boolean; currentUserId: string; selectedUser: string };
@@ -131,9 +131,9 @@ function ApptForm({ a, defaultDate, users, types, clients, leads, canAssign, cur
       <Field label="Responsável"><select name="ownerId" className="input" defaultValue={a?.ownerId ?? currentUserId} disabled={!canAssign}>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
       <Field label="Cliente relacionado"><select name="clientId" className="input" defaultValue={a?.clientId ?? ""}><option value="">—</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Lead relacionado"><select name="leadId" className="input" defaultValue={a?.leadId ?? ""}><option value="">—</option>{leads.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-      <Field label="Link da reunião" className="sm:col-span-2"><input name="link" className="input" defaultValue={a?.link ?? ""} placeholder="https://meet.google.com/..." /></Field>
+      <Field label="Link da reunião" className="sm:col-span-2"><input name="link" className="input" defaultValue={a?.link ?? ""} placeholder="Em branco: o Google Meet é criado automaticamente" /></Field>
       <Field label="Descrição" className="sm:col-span-2"><textarea name="description" className="input" rows={2} defaultValue={a?.description ?? ""} /></Field>
-      <div className="sm:col-span-2 flex items-center justify-between">{a ? <span className="flex items-center gap-2 text-xs text-muted"><Badge>{a.status}</Badge>{a.client && <Link href={`/clientes/${a.client.id}`} className="hover:text-brand">Abrir cliente</Link>}</span> : <span />}<SubmitButton>{a ? <><Pencil size={14} /> Salvar</> : "Criar compromisso"}</SubmitButton></div>
+      <div className="sm:col-span-2 flex items-center justify-between">{a ? <span className="flex items-center gap-2 text-xs text-muted"><Badge>{a.status}</Badge>{a.googleSyncError ? <span className="text-red-500" title={a.googleSyncError}>Falha ao enviar ao Google Agenda</span> : a.googleEventId ? <span className="text-emerald-500">No Google Agenda</span> : null}{a.client && <Link href={`/clientes/${a.client.id}`} className="hover:text-brand">Abrir cliente</Link>}</span> : <span />}<SubmitButton>{a ? <><Pencil size={14} /> Salvar</> : "Criar compromisso"}</SubmitButton></div>
     </ActionForm>
   );
 }
