@@ -8,7 +8,8 @@ import { NODES, openNodes, route as routeSkills, systemPrompt, type BrainData } 
 import { STEP_LABEL, TOOLS, TRANSCRIBE_USD_MIN, UUID, clip, sanitizeAnswer, usageCost, type Answer, type ProposalPiece, type Row } from "../_shared/kaio.ts";
 import { CODES } from "../_shared/ad-skill.ts";
 import { codesIn } from "../_shared/ad-codes.ts";
-import { buildKit, fontsInRules, kitSummary, type Kit } from "../_shared/agent-kit.ts";
+import { buildKit, emptyKit, fontsInRules, kitSummary, type Kit } from "../_shared/agent-kit.ts";
+import { isAgency } from "../_shared/agency-split.ts";
 import { transcribeAudio } from "../_shared/elements.ts";
 import { copied, publicError, UNAVAILABLE } from "../_shared/guard.ts";
 import { issueInMessage, watchProviders } from "../_shared/provider-watch.ts";
@@ -159,12 +160,29 @@ async function send(ctx: Ctx, body: Row) {
 
 // ───────────────────────────── o que a pessoa vê da conta ─────────────────────────────
 async function myBrands(ctx: Ctx) {
-  let q = ctx.me.from("studio_brands").select("id, name, segment, handle, website, colors, fonts, voice, logo_asset_id, owner_id, is_base, type_profile").order("name").limit(200);
+  let q = ctx.me.from("studio_brands").select("id, name, segment, handle, website, colors, fonts, voice, logo_asset_id, owner_id, is_base, kind, agency_id, type_profile").order("name").limit(200);
   // a equipe vê as pastas da casa e as próprias; as pastas de clientes ficam fora (nem o administrador entra nelas pelo agente)
   q = ctx.customer ? q.eq("owner_id", ctx.userId) : q.or(`owner_id.is.null,owner_id.eq.${ctx.userId}`);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   return (data ?? []) as Row[];
+}
+/** a primeira empresa de verdade; sem nenhuma, a primeira pasta que houver */
+const firstCompany = (brands: Row[]) => brands.find((b) => !isAgency(b) && !b.is_base) ?? brands.find((b) => !b.is_base) ?? brands[0] ?? null;
+const agencyOf = (brands: Row[], b: Row) => brands.find((a) => a.id === b.agency_id);
+/** quem é de quem, para o agente não confundir agência com empresa */
+function tree(brands: Row[]) {
+  const line = (b: Row) => `${b.name} (${b.id})`;
+  const agencies = brands.filter(isAgency).slice(0, 12), companies = brands.filter((b) => !isAgency(b));
+  const out = agencies.map((a) => `- AGÊNCIA ${line(a)}: empresas ${companies.filter((c) => c.agency_id === a.id).slice(0, 30).map(line).join("; ") || "nenhuma ainda"}`);
+  const loose = companies.filter((c) => !agencies.some((a) => a.id === c.agency_id)).slice(0, 40);
+  if (loose.length) out.push(`- Empresas sem agência: ${loose.map(line).join("; ")}`);
+  return out.join("\n");
+}
+/** arte avulsa: nenhuma identidade; valem só as regras gerais que a pessoa ensinou */
+async function looseKit(ctx: Ctx): Promise<Kit> {
+  const { data } = await ctx.me.from("kaio_memory").select("type, text, brand_id").is("brand_id", null).order("created_at").limit(60);
+  return { ...emptyKit(""), loose: true, rules: ((data ?? []) as Row[]).map((m) => ({ type: m.type as "do" | "dont" | "info", text: clip(m.text, 240) })).slice(-30) };
 }
 const KIND_TABLE: Record<string, { table: string; versions?: string; fk?: string; label: string }> = {
   ads: { table: "ad_projects", versions: "ad_versions", fk: "project_id", label: "anúncio" },
@@ -186,7 +204,7 @@ async function listCreations(ctx: Ctx, brands: Row[], o: { brand?: string; kind?
     const t = KIND_TABLE[kind];
     let q = ctx.me.from(t.table).select(kind === "carousel" || kind === "static" ? "id, brand_id, kind, input_text, meta, created_at" : "id, brand_id, name, created_at").in("brand_id", ids).order("created_at", { ascending: false }).limit(o.q ? 120 : 20);
     if (kind === "carousel" || kind === "static") q = q.eq("kind", kind);
-    if (kind === "studio") q = q.not("source_kind", "in", "(kaio,padrao)");
+    if (kind === "studio") q = q.not("source_kind", "in", "(kaio,padrao,agencia)");
     const { data, error } = await q;
     if (error) { console.warn("kaio listar", kind, error.message); continue; }
     for (const r of (data ?? []) as unknown as Row[]) out.push({ tipo: kind, id: r.id, nome: nameOf(kind, r), pasta: brands.find((b) => b.id === r.brand_id)?.name, pasta_id: r.brand_id, criado_em: String(r.created_at).slice(0, 10) });
@@ -324,7 +342,7 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
     ]);
     const model = String(setting?.kaio_model || "gpt-6-luna");
     const history = ((prior ?? []) as Row[]).reverse().filter((m) => m.status !== "running");
-    const brand = brands.find((b) => b.id === o.chat.brand_id) ?? brands.find((b) => !b.is_base) ?? brands[0] ?? null;
+    const brand = brands.find((b) => b.id === o.chat.brand_id) ?? firstCompany(brands);
     const { data: base } = await ctx.admin.from("studio_brands").select("*").eq("is_base", true).maybeSingle();
     const own = brand ? (await ctx.admin.from("studio_brands").select("*").eq("id", brand.id).maybeSingle()).data : null;
     const data: BrainData = { base, own };
@@ -340,7 +358,7 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
     const context = [
       `# AGORA\n${now}`,
       `# QUEM ESTÁ FALANDO\n${profile?.full_name || "Cliente"}${ctx.customer ? "" : " (equipe da plataforma)"}. Plano: ${o.ent.tier}${o.ent.plan_id ? ` (${o.ent.plan_id})` : ""}.`,
-      brand ? `# PASTA ATUAL (ambiente desta conversa)\nid ${brand.id}\n${JSON.stringify({ nome: brand.name, ramo: brand.segment, rede: brand.handle, site: brand.website, cores: brand.colors, fontes: brand.fonts, voz: brand.voice, tem_logo: !!brand.logo_asset_id })}\nOutras pastas: ${brands.filter((b) => b.id !== brand.id).slice(0, 40).map((b) => `${b.name} (${b.id})`).join("; ") || "nenhuma"}` : "# PASTA ATUAL\nA pessoa ainda não tem nenhuma pasta. Para gerar imagens é preciso criar uma (ofereça criar_pasta).",
+      brand ? `${isAgency(brand) ? "# AGÊNCIA ESCOLHIDA (não é uma empresa: a identidade dela só vale em post da própria agência)" : `# EMPRESA ATUAL (ambiente desta conversa)${agencyOf(brands, brand) ? `; faz parte da agência ${agencyOf(brands, brand)!.name}, que NÃO aparece nas artes dela` : ""}`}\nid ${brand.id}\n${JSON.stringify({ nome: brand.name, ramo: brand.segment, rede: brand.handle, site: brand.website, cores: brand.colors, fontes: brand.fonts, voz: brand.voice, tem_logo: !!brand.logo_asset_id })}\n\n# AGÊNCIAS E EMPRESAS DA CONTA\n${tree(brands)}` : "# EMPRESA ATUAL\nA pessoa ainda não tem nenhuma empresa. Para gerar imagens é preciso criar uma (ofereça criar_pasta).",
       [line("do", "## Sempre (obrigatório)"), line("dont", "## Nunca"), line("info", "## Sobre a pessoa e o trabalho")].some(Boolean) ? `# MEMÓRIA\n${[line("do", "## Sempre (obrigatório)"), line("dont", "## Nunca"), line("info", "## Sobre a pessoa e o trabalho")].filter(Boolean).join("\n")}` : "",
       o.chat.summary ? `# RESUMO DESTA CONVERSA\n${o.chat.summary}` : "",
       allFiles.some((f) => !current.includes(f)) ? `# ARQUIVOS ANTERIORES DA CONVERSA (abra com ver_arquivo)\n${allFiles.filter((f) => !current.includes(f)).slice(-30).map((f) => `@${f.label} (${f.kind}) ${f.name}`).join("\n")}` : "",
@@ -366,8 +384,9 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
     const content: Part[] = [textPart(context)];
     const kit = brand ? await loadKit(ctx, brand, o.chat.link as Row | null) : null;
     if (kit) {
-      content.push(textPart(`# KIT DA PASTA ATUAL (o gerador recebe tudo isto; respeite nas propostas)\n${kitSummary(kit)}`));
-      if (kit.logo) { const img = await imagePart(ctx.admin, "studio", kit.logo); if (img) content.push(textPart("LOGO OFICIAL DA MARCA"), img); }
+      const ofAgency = isAgency(brand);
+      content.push(textPart(`${ofAgency ? "# KIT DA AGÊNCIA (use SOMENTE em post da própria agência; nunca em arte de empresa ou avulsa)" : "# KIT DA EMPRESA ATUAL (o gerador recebe tudo isto; respeite nas propostas)"}\n${kitSummary(kit)}`));
+      if (kit.logo) { const img = await imagePart(ctx.admin, "studio", kit.logo); if (img) content.push(textPart(ofAgency ? "LOGO DA AGÊNCIA (só em post da própria agência)" : "LOGO OFICIAL DA MARCA"), img); }
     }
     // campanha vinculada: o agente entende o que foi feito antes
     const link = o.chat.link as Row | null;
@@ -392,6 +411,7 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
     const codes = codesIn(text);
     if (codes.length) content.push(textPart(`# ATALHOS USADOS (direção para o gerador de imagem)\n${codes.map((c) => `/${c}: ${CODES[c] ?? ""}`).join("\n")}`));
     const preload = routeSkills(`${text} ${history.slice(-2).map((m) => m.text).join(" ")}`, current.some((f) => f.kind === "video"));
+    if (brand && isAgency(brand) && !preload.includes("agencia")) preload.unshift("agencia");
     if (preload.length) { await step("Consultando o que eu sei sobre isso"); content.push(textPart(`# SKILLS JÁ ABERTAS PARA ESTE PEDIDO\n${openNodes(preload, data, skills)}`)); }
     content.push(textPart(`# MENSAGEM DE AGORA\n${text || "(só anexos)"}`));
     input.push({ role: "user", content });
@@ -406,7 +426,7 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
           const { data: rows } = await ctx.me.from(t.table).select("brand_id").in("brand_id", ids).limit(3000);
           for (const r of rows ?? []) { const c = (counts[r.brand_id] ??= {}); const k = kind === "carousel" ? "carrosseis_e_criativos" : kind; c[k] = (c[k] ?? 0) + 1; }
         }
-        return brands.map((b) => ({ id: b.id, nome: b.name, ramo: b.segment, pasta_da_casa: !!b.is_base, atual: b.id === brand?.id, criacoes: counts[b.id] ?? {} }));
+        return brands.map((b) => ({ id: b.id, tipo: isAgency(b) ? "agencia" : "empresa", nome: b.name, agencia: agencyOf(brands, b)?.name, agencia_id: b.agency_id ?? undefined, ramo: b.segment, atual: b.id === brand?.id, criacoes: counts[b.id] ?? {} }));
       }
       if (name === "ver_criacoes") return await listCreations(ctx, brands, { brand: String(a.pasta_id ?? "") || undefined, kind: String(a.tipo ?? "") || undefined, q: clip(a.busca, 80) });
       if (name === "ver_criacao") {
@@ -439,8 +459,10 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
       if (name === "criar_pasta") {
         const n = clip(a.nome, 80);
         if (n.length < 2) return "Nome muito curto.";
-        const { data: made, error } = await ctx.me.from("studio_brands").insert({ name: n, segment: clip(a.ramo, 80) || null, created_by: ctx.userId, ...(ctx.customer ? { owner_id: ctx.userId } : {}) }).select("id, name").single();
-        if (error) return /limit|limite/i.test(error.message) ? "O plano chegou ao limite de pastas." : `Não consegui criar a pasta: ${error.message.slice(0, 120)}`;
+        const kind = a.tipo === "agencia" ? "agency" : "company";
+        const agency = kind === "company" ? brands.find((b) => b.id === String(a.agencia_id ?? "") && isAgency(b)) : undefined;
+        const { data: made, error } = await ctx.me.from("studio_brands").insert({ name: n, kind, agency_id: agency?.id ?? null, segment: clip(a.ramo, 80) || null, created_by: ctx.userId, ...(ctx.customer ? { owner_id: ctx.userId } : {}) }).select("id, name, kind, agency_id").single();
+        if (error) return /limit|limite/i.test(error.message) ? error.message : `Não consegui criar: ${error.message.slice(0, 120)}`;
         brands.push({ ...made, owner_id: ctx.customer ? ctx.userId : null });
         return { criada: made };
       }
@@ -552,9 +574,11 @@ async function respond(ctx: Ctx, o: { chat: Row; message: Row; answerId: string;
       const target = brands.find((b) => b.id === answer!.proposal!.brand_id) ?? brand;
       const { data: price } = await ctx.admin.rpc("kreator_pricing");
       const pieces = answer.proposal.pieces.map((p) => ({ ...p, cost: ctx.customer ? Number(price?.[p.quality] ?? 0) : 0 }));
-      const pack = target ? (target.id === brand?.id && kit ? kit : await loadKit(ctx, target, o.chat.link as Row | null)) : null;
+      // agência escolhida: ou é post dela, ou é arte avulsa (sem identidade nenhuma)
+      const mode = target && isAgency(target) ? (answer.proposal.agency_post ? "own" : "loose") : null;
+      const pack = target ? (mode === "loose" ? await looseKit(ctx) : target.id === brand?.id && kit ? kit : await loadKit(ctx, target, o.chat.link as Row | null)) : null;
       const sends = pack ? { logo: pack.logo, logo_from: pack.logoFrom, rules: pack.rules.filter((r) => r.type !== "info").map((r) => r.text).slice(0, 8), partners: pack.partners.length, arts: pack.arts.length } : null;
-      proposal = { ...answer.proposal, brand_id: target?.id ?? "", brand_name: target?.name ?? "", pieces, total: pieces.reduce((n, p) => n + p.cost, 0), free: !ctx.customer, status: "open", sends };
+      proposal = { ...answer.proposal, brand_id: target?.id ?? "", brand_name: target?.name ?? "", agency_mode: mode, pieces, total: pieces.reduce((n, p) => n + p.cost, 0), free: !ctx.customer, status: "open", sends };
     }
     // memória nova (sem repetir)
     let remembered: Row[] = [];
@@ -605,8 +629,11 @@ async function confirm(ctx: Ctx, body: Row) {
   if (proposal.status !== "open") throw new Fail("Essa proposta já foi autorizada.", 409);
   const { data: chat } = await ctx.me.from("kaio_chats").select("*").eq("id", message.chat_id).single();
   const brands = await myBrands(ctx);
-  const brand = brands.find((b) => b.id === (String(body.brand_id ?? "") || proposal.brand_id)) ?? brands.find((b) => b.id === chat?.brand_id) ?? brands.find((b) => !b.is_base);
-  if (!chat || !brand) throw new Fail("Escolha uma pasta (empresa) para guardar as imagens.", 400, "no_brand");
+  const brand = brands.find((b) => b.id === (String(body.brand_id ?? "") || proposal.brand_id)) ?? brands.find((b) => b.id === chat?.brand_id) ?? firstCompany(brands);
+  if (!chat || !brand) throw new Fail("Escolha uma empresa para guardar as imagens.", 400, "no_brand");
+  // só sai com a identidade da agência o que foi proposto como post dela
+  const loose = isAgency(brand) && !(proposal.agency_mode === "own" && proposal.brand_id === brand.id);
+  const key = loose ? `${brand.id}:avulsa` : String(brand.id);
   const wanted = Array.isArray(body.indexes) ? new Set(body.indexes.map(Number)) : null;
   const all = proposal.pieces as (ProposalPiece & { cost: number })[];
   const quality = ["draft", "low", "medium", "high", "4k"].includes(String(body.quality)) ? String(body.quality) : "";
@@ -625,18 +652,19 @@ async function confirm(ctx: Ctx, body: Row) {
   let made = "";
   try {
     const studios = (chat.studios ?? {}) as Record<string, string>;
-    let studioId = studios[brand.id];
+    let studioId = studios[key];
     if (studioId) { const { data: has } = await ctx.admin.from("project_studios").select("id").eq("id", studioId).eq("brand_id", brand.id).maybeSingle(); if (!has) studioId = ""; }
-    const kit = await loadKit(ctx, brand, chat.link as Row | null);
-    const about = { what: brand.name, colors: kit.colors, tone: brand.voice ?? "", notes: clip(chat.summary, 1500) };
+    const kit = loose ? await looseKit(ctx) : await loadKit(ctx, brand, chat.link as Row | null);
+    const title = loose ? "Avulsas" : clip(brand.name, 60) || "Marca";
+    const about = { what: loose ? "" : brand.name, colors: kit.colors, tone: loose ? "" : brand.voice ?? "", notes: clip(chat.summary, 1500) };
     const lessons = kit.rules.map((r, i) => ({ id: `k${i}`, type: r.type, text: r.text }));
     const taught = fontsInRules(kit.rules.filter((r) => r.type === "do").map((r) => r.text));
     if (!studioId) {
-      const { data: s, error } = await ctx.admin.from("project_studios").insert({ brand_id: brand.id, created_by: ctx.userId, name: clip(brand.name, 60) || "Marca", source_kind: "kaio", memory: about, lessons, refs: [], learned: true, kind: "static", format: "4:5" }).select("id").single();
+      const { data: s, error } = await ctx.admin.from("project_studios").insert({ brand_id: brand.id, created_by: ctx.userId, name: title, source_kind: "kaio", memory: about, lessons, refs: [], learned: true, kind: "static", format: "4:5" }).select("id").single();
       if (error || !s) throw new Fail(`Não consegui preparar o estúdio das imagens. ${error?.message ?? ""}`, 500);
       studioId = s.id;
-      await ctx.admin.from("kaio_chats").update({ studios: { ...studios, [brand.id]: studioId }, brand_id: chat.brand_id ?? brand.id }).eq("id", chat.id);
-    } else await ctx.admin.from("project_studios").update({ memory: about, lessons, name: clip(brand.name, 60) || "Marca" }).eq("id", studioId);
+      await ctx.admin.from("kaio_chats").update({ studios: { ...studios, [key]: studioId }, brand_id: chat.brand_id ?? brand.id }).eq("id", chat.id);
+    } else await ctx.admin.from("project_studios").update({ memory: about, lessons, name: title }).eq("id", studioId);
 
     // as imagens citadas são copiadas para a pasta do estúdio (o gerador só lê arquivos da própria empresa)
     const { data: files } = await ctx.me.from("kaio_files").select("*").eq("chat_id", chat.id);
@@ -709,7 +737,7 @@ async function confirm(ctx: Ctx, body: Row) {
       const piece = pieces.find((x) => x.task === rows[k].task && x.position === rows[k].position);
       return { ...p, quality: rows[k].quality, cost: ctx.customer ? Number(price?.[rows[k].quality] ?? 0) : 0, piece_id: piece?.id, label: `arte-${next++}` };
     });
-    await ctx.admin.from("kaio_messages").update({ data: { ...message.data, proposal: { ...proposal, brand_id: brand.id, brand_name: brand.name, pieces: labeled, total, status: "confirmed", studio_id: studioId, turn_id: turn.id } } }).eq("id", id);
+    await ctx.admin.from("kaio_messages").update({ data: { ...message.data, proposal: { ...proposal, brand_id: brand.id, brand_name: brand.name, agency_mode: isAgency(brand) ? (loose ? "loose" : "own") : null, pieces: labeled, total, status: "confirmed", studio_id: studioId, turn_id: turn.id } } }).eq("id", id);
     await ctx.admin.from("kaio_chats").update({ last_at: new Date().toISOString() }).eq("id", chat.id);
     return { ok: true, studio_id: studioId, total, pieces };
   } catch (e) {

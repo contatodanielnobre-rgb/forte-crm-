@@ -35,20 +35,20 @@ const PIECE = O({
 
 export const TOOLS = [
   T("abrir_skill", "Abre as skills do cérebro pelo id do índice (até 5 de uma vez).", O({ ids: A(S(""), "ids") }, ["ids"])),
-  T("ver_pastas", "Lista as pastas (empresas) da pessoa, com a identidade e quantas criações há em cada uma.", O({})),
+  T("ver_pastas", "Lista as agências e as empresas da pessoa (quem é de quem) e quantas criações há em cada pasta.", O({})),
   T("ver_criacoes", "Lista criações, das mais novas para as antigas.", O({ pasta_id: S("opcional"), tipo: { type: "string", enum: CREATION_KINDS }, busca: S("parte do nome") })),
   T("ver_criacao", "Abre uma criação: o que foi respondido, textos e até 3 imagens dela para você olhar.", O({ tipo: { type: "string", enum: CREATION_KINDS }, id: S("id") }, ["tipo", "id"])),
   T("ver_arquivo", "Relê ou olha de novo um arquivo desta conversa ou uma arte gerada nela, pelo nome @ (imagem-1, pdf-1, arte-2…).", O({ nome: S("") }, ["nome"])),
   T("ver_pessoas_e_fontes", "Personagens/pessoas, objetos, logo e fontes cadastrados em uma pasta.", O({ pasta_id: S("vazio = pasta atual") })),
   T("ver_conta", "Plano, créditos, preço de cada qualidade de imagem e uso do limite.", O({})),
   T("buscar_conversas", "Procura nas conversas antigas por assunto.", O({ texto: S("") }, ["texto"])),
-  T("criar_pasta", "Cria uma pasta (empresa) nova.", O({ nome: S(""), ramo: S("") }, ["nome"])),
+  T("criar_pasta", "Cria uma empresa ou uma agência nova.", O({ nome: S(""), ramo: S(""), tipo: { type: "string", enum: ["empresa", "agencia"] }, agencia_id: S("só para empresa: id da agência em que ela entra") }, ["nome"])),
   T("renomear", "Troca o nome de uma pasta ou de uma criação.", O({ tipo: { type: "string", enum: ["pasta", ...CREATION_KINDS, "conversa"] }, id: S(""), nome: S("novo nome") }, ["tipo", "id", "nome"])),
   T("mover", "Move criações (com o histórico delas) para outra pasta.", O({ itens: A(O({ tipo: { type: "string", enum: ["ads", "thumb", "carousel", "static", "logo", "layout"] }, id: S("") }, ["tipo", "id"]), ""), destino_id: S("id da pasta") }, ["itens", "destino_id"])),
   T("responder", "Fala com a pessoa. É sempre a última chamada.", O({
     mensagens: A(S("uma bolha curta"), "1 a 5 bolhas"),
     formulario: O({ titulo: S(""), campos: A(O({ id: S(""), rotulo: S(""), tipo: { type: "string", enum: ["texto", "texto_longo", "escolha", "varias", "fonte", "personagem", "imagem", "pasta"] }, opcoes: A(S(""), ""), dica: S(""), obrigatorio: { type: "boolean" } }, ["id", "rotulo", "tipo"]), "") }, ["campos"]),
-    proposta: O({ titulo: S(""), resumo: S("em português: o pedido, para o gerador"), pasta_id: S(""), pecas: A(PIECE, "") }, ["titulo", "pecas"]),
+    proposta: O({ titulo: S(""), resumo: S("em português: o pedido, para o gerador"), pasta_id: S("id da empresa (ou da agência, só em post da agência ou arte avulsa)"), post_da_agencia: { type: "boolean", description: "só quando pasta_id é uma agência: true = post da própria agência; false = arte avulsa, sem identidade" }, pecas: A(PIECE, "") }, ["titulo", "pecas"]),
     documentos: A(O({ titulo: S(""), tipo: { type: "string", enum: ["roteiro", "prompt", "legenda", "texto"] }, conteudo: S("texto completo, com markdown simples") }, ["titulo", "conteudo"]), ""),
     aprovacao: O({ titulo: S(""), cliente: S(""), artes: A(O({ tipo: S("ads, thumb, carousel, static, logo, layout, studio ou arte"), id: S("id da criação, ou nome da arte do chat") }, ["tipo", "id"]), "") }, ["titulo", "artes"]),
     botoes: A(O({ rotulo: S(""), rota: S("rota interna da plataforma") }, ["rotulo", "rota"]), ""),
@@ -74,7 +74,7 @@ export const MAX_PIECES = 16;
 
 export interface ProposalPiece { kind: string; format: string; quality: string; name: string; plan: StudioPiece; logo: boolean; logoRef: string; refs: string[]; cast: string[]; adjust: string; label?: string; piece_id?: string }
 export interface Answer {
-  bubbles: string[]; form: Row | null; proposal: { title: string; brief: string; brand_id: string; pieces: ProposalPiece[] } | null;
+  bubbles: string[]; form: Row | null; proposal: { title: string; brief: string; brand_id: string; agency_post: boolean; pieces: ProposalPiece[] } | null;
   docs: { title: string; type: string; content: string }[]; approval: Row | null; buttons: { label: string; to: string }[]; suggestions: string[];
   remember: { type: "do" | "dont" | "info"; text: string }[]; title: string; summary: string;
 }
@@ -107,7 +107,7 @@ export function sanitizeAnswer(raw: unknown, o: { allow4k: boolean; known: Set<s
   return {
     bubbles,
     form: fields.length ? { title: clip(f.titulo, 100), fields } : null,
-    proposal: pieces.length ? { title: clip(p.titulo, 90) || "Criação", brief: clip(p.resumo, 800), brand_id: UUID.test(String(p.pasta_id)) ? String(p.pasta_id) : "", pieces } : null,
+    proposal: pieces.length ? { title: clip(p.titulo, 90) || "Criação", brief: clip(p.resumo, 800), brand_id: UUID.test(String(p.pasta_id)) ? String(p.pasta_id) : "", agency_post: p.post_da_agencia === true, pieces } : null,
     docs, approval: arts.length ? { title: clip(a.titulo, 90) || "Artes para aprovar", client: clip(a.cliente, 90), arts } : null,
     buttons: arr(r.botoes).map(obj).map((b) => ({ label: clip(b.rotulo, 40), to: safeRoute(b.rota) })).filter((b) => b.label && b.to).slice(0, 3),
     suggestions: arr(r.sugestoes).map((s) => clip(s, 90)).filter(Boolean).slice(0, 4),

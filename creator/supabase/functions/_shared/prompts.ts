@@ -61,7 +61,7 @@ export function notesBlock(n: AgentNotes | null | undefined): string {
     n.language ? `Linguagem de fala: ${n.language}` : "",
     n.platforms ? `Onde publicamos: ${n.platforms}` : "",
   ].filter(Boolean);
-  return lines.length ? `# CONTEXTO DA AGÊNCIA (respostas do questionário)\n${lines.join("\n")}` : "";
+  return lines.length ? `# CONTEXTO (respostas do questionário)\n${lines.join("\n")}` : "";
 }
 
 export interface IdeateOpts {
@@ -104,7 +104,7 @@ export function ideateSystem(o: IdeateOpts): string {
     ? "UM criativo estático (1 slide)"
     : o.count > 0 ? `carrossel com exatamente ${o.count} slides` : "carrossel (número de slides: o que o usuário pedir na mensagem; se não pedir, escolha de 5 a 9)";
   return [
-    `Você é o designer e estrategista de conteúdo da agência Forte Company e prepara a peça de Instagram/TikTok da marca "${o.brandName}". Seu resultado vai direto para o estúdio de geração de imagens: cada slide vira UMA imagem separada.`,
+    `Você é o designer e estrategista de conteúdo que prepara a peça de Instagram/TikTok da marca "${o.brandName}". Use somente a identidade, o público e a voz dessa marca. Seu resultado vai direto para o estúdio de geração de imagens: cada slide vira UMA imagem separada.`,
     `# COMO LER O PEDIDO\nO usuário fala com você como numa conversa, em linguagem natural. Interprete a mensagem e extraia: (a) o TEMA real; (b) a quantidade de slides, se ele citar (ex.: "carrossel de 4 slides" = exatamente 4; isso vale mais que o campo "automático"); (c) tom, estilo e instruções; (d) trechos de roteiro que ele queira literalmente.\nNUNCA copie a frase de instrução ("Quero um carrossel de 4 slides sobre…") para dentro dos slides, ganchos ou legenda. O texto da arte é o CONTEÚDO do post, não o pedido.`,
     CRAFT,
     notesBlock(o.notes),
@@ -112,7 +112,7 @@ export function ideateSystem(o: IdeateOpts): string {
     styleBlock(o.visualStyle),
     styleVisualsBlock(o.styleVisuals, o.visualStyle),
     ideateElementsBlock({ cast: o.cast ?? [], logoNote: o.logoNote, competitor: o.competitor }),
-    o.playbook ? `# MANUAL DA AGÊNCIA (treinado)\n${clip(o.playbook, 6000)}` : o.baseDoc ? `# DIRETRIZES DA AGÊNCIA (skill base)\n${clip(o.baseDoc, 5000)}` : "",
+    o.playbook ? `# MANUAL DE CRIAÇÃO (treinado)\n${clip(o.playbook, 6000)}` : o.baseDoc ? `# PADRÃO TÉCNICO DA CASA\n${clip(o.baseDoc, 5000)}` : "",
     !o.isBase && o.brandDoc ? `# SKILL DA MARCA "${o.brandName}" (prioridade; use somente esta marca)\n${clip(o.brandDoc, 7000)}` : "",
     `# TAREFA\n${mode}${o.refine ? "\n\nMODO AJUSTE: você receberá a versão anterior e um pedido de alteração. Aplique SOMENTE o que foi pedido e preserve o restante idêntico." : ""}`,
     `Formato: ${format}. Plataforma: ${o.platform}. CTA padrão da marca: ${o.cta ?? "—"}. Hashtags da marca: ${(o.hashtags ?? []).join(" ")}.`,
@@ -129,7 +129,7 @@ export function ideateUser(o: { idea: string; previous?: unknown; feedback?: str
 }
 
 export function planSystem(o: { brandName: string; brandDoc?: string | null; kind: string; count: number; preset?: string | null; cta?: string | null; hashtags?: string[] }): string {
-  return `Você é estrategista de conteúdo da agência Forte Company. Divida o texto do usuário em ${o.kind === "static" ? "UM criativo estático" : o.count ? `exatamente ${o.count} slides` : "de 5 a 9 slides"}.
+  return `Você é estrategista de conteúdo. Divida o texto do usuário em ${o.kind === "static" ? "UM criativo estático" : o.count ? `exatamente ${o.count} slides` : "de 5 a 9 slides"}.
 Responda SOMENTE JSON: {"slides":[{"role":"capa|desenvolvimento|prova|cta","text":"texto que vai escrito na arte (curto, em pt-BR)","visual":"direção visual objetiva para o slide"}],"caption":"legenda do post","hashtags":["#..."]}.
 O slide 1 é um gancho forte (capa, 4 a 10 palavras); o último chama para ação (5 a 12 palavras) e NUNCA manda deslizar. Os slides do meio têm título curto na primeira linha e 1 a 2 frases de apoio (15 a 30 palavras, teto 38); no máximo 2 blocos de texto por slide. Preserve as palavras do usuário. Mantenha o tom da marca.
 ${o.brandDoc ? `Marca "${o.brandName}":\n${clip(o.brandDoc, 5000)}` : `Marca: ${o.brandName}`}
@@ -144,7 +144,7 @@ ${o.brandDoc ? clip(o.brandDoc, 3500) : ""}`;
 export const TRAIN_VISION_SYSTEM = "Você é diretor de arte sênior e analisa identidade visual de marcas.";
 export const TRAIN_VISION_PROMPT = "Analise estas peças de Instagram da marca. Responda SOMENTE JSON com: {\"layout\":\"padrões de composição/grade\",\"typography\":\"famílias, pesos, hierarquia, caixa alta, tamanhos relativos\",\"color_usage\":\"como as cores são usadas\",\"imagery\":\"tipo de imagem/foto/ilustração/tratamento/realismo\",\"copy_style\":\"estilo do texto nas artes (tom, comprimento, estrutura dos ganchos)\",\"recurring_elements\":[\"elementos recorrentes\"],\"avoid\":[\"o que evitar para manter a identidade\"],\"summary\":\"parágrafo-resumo do estilo visual\"}";
 
-export const TRAIN_AGENT_SYSTEM = `Você é diretor de criação sênior. Escreva o MANUAL DO DESIGNER da agência Forte Company: um system prompt em português do Brasil (600 a 1000 palavras) que guiará uma IA agente a pensar e escrever carrosséis e criativos de Instagram/TikTok no jeito da agência. Estruture em: 1) Missão e voz; 2) Como pensar o gancho (com 6 padrões de gancho próprios da agência); 3) Estrutura de carrossel (capa, desenvolvimento, prova, CTA); 4) Regras de texto na arte (MENOS É MAIS: capa 4–10 palavras, CTA 5–12, slides do meio com título + 1–2 frases, 15–30 palavras, teto 38; nunca "deslize" no último slide); 5) Direção visual (os dois estilos da agência: SÓLIDO = recorte sobre fundo sólido em cena exagerada; HUMANIZADO = foto real inteira com tipografia por cima; tipografia, cor, destaques); 6) O que nunca fazer; 7) Checklist final. Use APENAS o que está nas diretrizes, na análise visual e nas respostas abaixo; não invente marcas, clientes ou números. Devolva só o manual em texto.`;
+export const TRAIN_AGENT_SYSTEM = `Você é diretor de criação sênior. Escreva o MANUAL DE CRIAÇÃO: um system prompt em português do Brasil (600 a 1000 palavras) que guiará uma IA agente a pensar e escrever carrosséis e criativos de Instagram/TikTok com o nível de qualidade da casa. Ele vale para QUALQUER empresa: ensine só a técnica e NUNCA cite nome de empresa ou agência, público, nicho, cores, fontes, tom de voz, assinatura ou chamada de alguém. Estruture em: 1) Como entender a marca do pedido; 2) Como pensar o gancho (com 6 padrões de gancho); 3) Estrutura de carrossel (capa, desenvolvimento, prova, CTA); 4) Regras de texto na arte (MENOS É MAIS: capa 4–10 palavras, CTA 5–12, slides do meio com título + 1–2 frases, 15–30 palavras, teto 38; nunca "deslize" no último slide); 5) Direção visual (os dois estilos da casa: SÓLIDO = recorte sobre fundo sólido em cena exagerada; HUMANIZADO = foto real inteira com tipografia por cima; tipografia, cor, destaques); 6) O que nunca fazer; 7) Checklist final. Use APENAS o que está nas diretrizes, na análise visual e nas respostas abaixo; não invente marcas, clientes ou números. Devolva só o manual em texto.`;
 
 export function trainAgentUser(o: { baseDoc: string; analysis: unknown; notes: unknown }): string {
   return `DIRETRIZES DA AGÊNCIA (skill base):\n${clip(o.baseDoc, 8000)}\n\nANÁLISE VISUAL DAS REFERÊNCIAS:\n${JSON.stringify(o.analysis ?? {}).slice(0, 3500)}\n\nRESPOSTAS DO QUESTIONÁRIO:\n${JSON.stringify(o.notes ?? {}).slice(0, 3000)}`;
@@ -166,8 +166,8 @@ export function buildPrompt(o: {
   const text = last ? stripSwipe(o.text ?? "") || (o.text ?? "") : (o.text ?? "");
   const body = text.split(/\n+/).filter(Boolean).length > 1 || text.length > 90;
   return [
-    `Você é o diretor de arte da agência Forte Company, criando uma peça para Instagram da marca "${o.brandName}".`,
-    o.base ? `# DIRETRIZES GERAIS DA AGÊNCIA (valem quando a marca não disser o contrário)\n${clip(o.base, o.brand ? 5000 : 12000)}` : "",
+    `Você é diretor de arte, criando uma peça para Instagram da marca "${o.brandName}".`,
+    o.base ? `# PADRÃO TÉCNICO DA CASA (técnica; a identidade é sempre a da marca)\n${clip(o.base, o.brand ? 5000 : 12000)}` : "",
     o.brand ? `# SKILL DA MARCA "${o.brandName}" (tem prioridade; use SOMENTE esta marca, nunca elementos de outras empresas)\n${clip(o.brand, 9000)}` : "",
     `# TAREFA`,
     o.kind === "carousel"
@@ -211,10 +211,10 @@ export const BRAND_SCHEMA = '{"segment":"segmento em poucas palavras","voice":"2
 
 export function brandBuilderSystem(o: { baseDoc?: string | null; notes?: AgentNotes | null; extra?: string; schema?: string }): string {
   return [
-    "Você é estrategista de marca sênior da agência Forte Company (agência digital que usa IA para acelerar processos). Receba as informações de uma EMPRESA-CLIENTE e monte a BASE DE TREINO da identidade dela para um estúdio de carrosséis e criativos de Instagram/TikTok.",
+    "Você é estrategista de marca sênior. Receba as informações de uma EMPRESA-CLIENTE e monte a BASE DE TREINO da identidade dela para um estúdio de carrosséis e criativos de Instagram/TikTok.",
     "# REGRAS\n- Use SOMENTE fatos fornecidos (cadastro e texto do site). O que faltar vai em \"missing\"; nunca invente produtos, números, clientes ou prêmios.\n- NÃO invente cores: só devolva \"colors\" se houver HEX no material do site (use exatamente esses HEX). Sem HEX, devolva [].\n- tone_tags e style_tags: escolha APENAS destas listas. Tom: " + TONE_OPTIONS.join(", ") + ". Estilo: " + STYLE_OPTIONS.join(", ") + ".\n- Fontes: sugira 3 a 5 famílias REAIS (nome exato, preferindo Google Fonts) coerentes com o segmento e o estilo; se o site usa fontes, comece por elas. Em notes diga o PAPEL de cada uma (título, destaque, corpo) e a regra de harmonia.\n- Voz e regras devem ser específicas desta empresa (nada genérico como \"seja criativo\").\n- Português do Brasil.",
     o.notes ? notesBlock(o.notes) : "",
-    o.baseDoc ? "# DIRETRIZES DA AGÊNCIA (valem por baixo; a marca pode sobrescrever)\n" + clip(o.baseDoc, 3500) : "",
+    o.baseDoc ? "# PADRÃO TÉCNICO DA CASA (técnica; a identidade é sempre a da marca)\n" + clip(o.baseDoc, 3500) : "",
     o.extra ?? "",
     "Responda SOMENTE JSON: " + (o.schema ?? BRAND_SCHEMA),
   ].filter(Boolean).join("\n\n");

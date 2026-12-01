@@ -1,4 +1,5 @@
 // Monta (ou busca) o estúdio de um carrossel do Criador. Usado na geração das imagens e nos ajustes do cliente.
+import { AGENCY_SKILL, FOREIGN_IDENTITY, craftOnly, isAgency } from "./agency-split.ts";
 import { artCandidates, artSystem, artUser, chatJson, sanitizeArt, type Art } from "./art.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -39,7 +40,8 @@ export async function carouselStudio(o: {
   const { key, model } = await o.key();
   const { data } = await chatJson({
     key, model, timeoutMs: o.timeoutMs ?? 40_000,
-    system: artSystem({ brandName: String(brand.name ?? ""), base: brand.is_base ? String(brand.skill_doc ?? "") : base?.skill_doc, brand: brand.is_base ? null : String(brand.skill_doc ?? ""), refs: seen.length }) + (o.type ? `${o.type}\nEm "fonts" use nomes dessas fontes quando a marca não tiver as dela.` : ""),
+    system: artSystem({ brandName: String(brand.name ?? ""), base: brand.is_base ? String(brand.skill_doc ?? "") : craftOnly(base?.skill_doc), brand: brand.is_base ? null : String(brand.skill_doc ?? ""), refs: seen.length }) +
+      (!brand.is_base && base && base.id !== brand.id ? `\n\n${FOREIGN_IDENTITY}` : "") + (isAgency(brand) ? `\n\n${AGENCY_SKILL}` : "") + (o.type ? `${o.type}\nEm "fonts" use nomes dessas fontes quando a marca não tiver as dela.` : ""),
     parts: [
       { type: "text", text: artUser({ request: String(gen.input_text ?? ""), slides: ((slides ?? []) as Record<string, unknown>[]).map((s) => ({ idx: Number(s.slide_index), role: s.role as string, text: s.slide_text as string, notes: s.slide_notes as string })) }) },
       ...seen.flatMap((x, i) => [{ type: "text", text: `Referência ${i + 1}:` }, visionPart(x.ref)]),

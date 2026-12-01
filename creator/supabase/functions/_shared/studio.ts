@@ -308,7 +308,7 @@ Subject: ${m.what || o.name}.
 ${formatBlock(o.kind, o.format, o.position, o.total)}
 
 ## BRAND IDENTITY (keep)
-${[m.colors.length && `- Colors: ${m.colors.join(", ")}`, m.photo && `- Photography and finish: ${m.photo}`, "- Official logo exactly as attached", same && m.composition && `- Layout language: ${m.composition}`, same && m.keep.length && `- Fixed elements: ${m.keep.join("; ")}`, same && !p.typography && m.typography && `- Typography: ${m.typography}`].filter(Boolean).join("\n")}
+${[m.colors.length && `- Colors: ${m.colors.join(", ")}`, m.photo && `- Photography and finish: ${m.photo}`, o.attach.some((a) => a.role === "logo") ? "- Official logo exactly as attached" : "- Logo: reproduce only a logo that is visible in the attached images; never invent one", same && m.composition && `- Layout language: ${m.composition}`, same && m.keep.length && `- Fixed elements: ${m.keep.join("; ")}`, same && !p.typography && m.typography && `- Typography: ${m.typography}`].filter(Boolean).join("\n")}
 
 ## ART DIRECTION OF THIS PIECE (mandatory)
 ${[p.layout && `- Layout and hierarchy: ${p.layout}`, p.scene && `- Scene: ${p.scene}`, p.composition && `- Composition: ${p.composition}`, p.background && `- Background: ${p.background}`, p.people && `- People: ${p.people}`, p.notes && `- Notes: ${p.notes}`].filter(Boolean).join("\n")}

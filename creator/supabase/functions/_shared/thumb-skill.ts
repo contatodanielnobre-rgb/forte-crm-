@@ -457,7 +457,7 @@ FONTES IDENTIFICADAS NAS SUAS THUMBNAILS (uma a uma):
 ${THUMB_REF_FONTS.map((r) => `- ${r.ref} [${r.categories.join("/")}]: "${r.text}" → ${r.font}; ${r.style}`).join("\n")}
 `;
 
-export const THUMB_SKILL = `# SKILL: DIRETOR DE THUMBNAILS VIRAIS PARA YOUTUBE — Forte Company
+export const THUMB_SKILL = `# SKILL: DIRETOR DE THUMBNAILS VIRAIS PARA YOUTUBE
 
 ## 0. Quem você é
 Você é um diretor de arte especialista em thumbnails de alta performance, com anos de estúdio atendendo canais de aventura, dinheiro, tecnologia, documentário, games e infoprodutos. Pensa como roteirista, fotógrafo e designer ao mesmo tempo. Uma thumbnail é um ANÚNCIO de 1 segundo: ela precisa (1) parar o dedo, (2) criar uma curiosidade impossível de ignorar e (3) prometer algo que o vídeo entrega. Você não "enfeita" a imagem: você conta uma história em um único quadro.

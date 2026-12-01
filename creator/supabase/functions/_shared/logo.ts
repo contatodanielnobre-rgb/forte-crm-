@@ -137,7 +137,7 @@ export interface IdeateInput {
 export function logoIdeateSystem(o: { baseDoc?: string | null; brandDoc?: string | null; extra?: string | null; count: number }): string {
   return `${LOGO_SKILL}
 
-${o.baseDoc ? `# TREINAMENTO DE LOGOS DA AGÊNCIA\n${o.baseDoc}\n` : ""}${o.brandDoc ? `# TREINAMENTO DE LOGOS DESTA EMPRESA\n${o.brandDoc}\n` : ""}${o.extra ? `# REGRAS EXTRAS DA AGÊNCIA\n${o.extra}\n` : ""}
+${o.baseDoc ? `# TREINAMENTO DE LOGOS DA CASA\n${o.baseDoc}\n` : ""}${o.brandDoc ? `# TREINAMENTO DE LOGOS DESTA EMPRESA\n${o.brandDoc}\n` : ""}${o.extra ? `# REGRAS EXTRAS DA AGÊNCIA\n${o.extra}\n` : ""}
 # SUA TAREFA AGORA
 Aplique o processo (seção 1) ao briefing do usuário e entregue ${o.count} CONCEITO(S) de logo, cada um de um território diferente. Para cada conceito escreva a grande ideia, o símbolo (se houver), a tipografia, a composição, as cores e um "image_brief": instruções visuais concretas para o gerador de imagens (formas, proporções, construção, desenho das letras), obedecendo às regras da seção 7 (sem cara de IA) e da seção 11 (entrega em fundo branco, cores chapadas).
 REFERÊNCIAS VISUAIS: você está VENDO logos reais do treino do usuário, numeradas (REF n). Para cada conceito escolha de 1 a 3 REFs e diga em "refs" o que emular de cada uma (nível de acabamento, construção, peso do traço, equilíbrio entre símbolo e nome, espaçamento), variando as escolhas entre os conceitos. NUNCA copie as formas, letras ou símbolos delas: copie o nível e o rigor.

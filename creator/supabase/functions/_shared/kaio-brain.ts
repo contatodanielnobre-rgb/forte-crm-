@@ -7,6 +7,7 @@ import { BRANDING_SKILL, LOGO_SKILL } from "./logo-skill.ts";
 import { LAYOUT_SKILL } from "./layout-skill.ts";
 import { CRAFT } from "./prompts.ts";
 import { STUDIO_SKILL } from "./studio.ts";
+import { AGENCY_SKILL, houseDoc } from "./agency-split.ts";
 import { TYPE_KINDS, typeBlock, type TypeProfile } from "./typography.ts";
 
 const clip = (s: unknown, n: number) => String(s ?? "").slice(0, n);
@@ -25,11 +26,23 @@ export interface Node { title: string; when: string; links: string[]; /** coluna
 
 const trained = (d: BrainData, col: string | undefined) => {
   if (!col) return "";
-  const house = clip(d.base?.[col], 9_000), mine = d.own && d.own.id !== d.base?.id ? clip(d.own[col], 4_000) : "";
+  // o treino de carrossel foi escrito dentro da agência da casa: para empresa, só a técnica
+  const house = clip(col === "skill_doc" ? houseDoc(d.own, d.base?.[col]) : d.base?.[col], 9_000), mine = d.own && d.own.id !== d.base?.id ? clip(d.own[col], 4_000) : "";
   return [house && `## TREINO DA CASA (nível de qualidade; nunca copie nem cite)\n${house}`, mine && `## TREINO DESTA EMPRESA (soma ao da casa)\n${mine}`].filter(Boolean).join("\n\n");
 };
 
 export const NODES: Record<string, Node> = {
+  agencia: {
+    title: "Agências, empresas e posts de agência", when: "agência, empresa, cliente, portfólio, post da própria agência, arte avulsa", links: ["imagem", "organizacao"],
+    body: () => `# AGÊNCIA E EMPRESA
+- Empresa é quem aparece na arte. Agência só agrupa empresas (um designer pode atender várias agências, cada uma com os seus clientes).
+- Em post de uma empresa, a agência NÃO existe: nada de nome, logo, cor, tom ou assinatura dela.
+- Post da própria agência: só quando a pessoa pede para a agência (portfólio, serviços, "contrate a gente"). Use pasta_id da agência e post_da_agencia true.
+- Arte avulsa: a agência está escolhida, mas o pedido é de alguém que não é empresa cadastrada. Use pasta_id da agência com post_da_agencia false: nenhuma identidade vai junto.
+- Telas: o seletor de empresa fica no alto; cada agência tem a página dela (/agencias), com as empresas, a identidade e o estúdio da agência.
+
+${AGENCY_SKILL}`,
+  },
   plataforma: {
     title: "Mapa da plataforma Kriar AI", when: "perguntas sobre o que a plataforma faz, onde fica cada coisa, como usar", links: ["planos", "organizacao", "aprovacao"],
     body: () => `# MAPA DA KRIAR AI (rotas internas entre parênteses; use-as nos botões)
@@ -44,7 +57,7 @@ export const NODES: Record<string, Node> = {
 - Layouts de site (/layouts): desenho de sites por seção (Designer Pro+).
 - Criador de prompts (/app/ideas): transforma ideia em roteiro, ganchos, slides, legenda e prompt.
 ## Biblioteca (/biblioteca)
-Uma pasta por empresa/cliente, com identidade (logo, cores, fontes, voz) em /biblioteca/{pasta}/identidade e tudo o que foi criado nela. Dá para mover criações entre pastas.
+Uma pasta por empresa, com identidade (logo, cores, fontes, voz) em /biblioteca/{pasta}/identidade e tudo o que foi criado nela. As empresas podem ficar agrupadas em agências (/agencias), e cada agência tem identidade, posts e estúdio próprios. Dá para mover criações entre pastas.
 ## Criar mais
 - Datas comemorativas (/datas): artes prontas para a próxima data.
 - Studios (/studios): uma criação vira um espaço fixo com memória, para repetir o estilo de um produto ou projeto.
@@ -151,7 +164,7 @@ export function openNodes(ids: string[], d: BrainData, seen: Set<string>) {
 const WORDS: [string, RegExp][] = [
   ["thumbnail", /thumb|capa (do|de) v[ií]deo|youtube/i], ["anuncio", /an[uú]ncio|tr[aá]fego|promo[çc][aã]o|oferta|black ?friday|campanha/i], ["carrossel", /carross?el|slides?|post|est[aá]tico|criativo/i],
   ["roteiro", /roteiro|prompt|reels|shorts|tiktok|legenda|canal/i], ["logo", /\blogo|logotipo/i], ["branding", /branding|mockup|uniforme|fachada/i], ["layout", /\bsite\b|landing|layout/i],
-  ["foto", /\bfoto|fotografia|retrato/i], ["organizacao", /organi[zs]|renome|mud(ar|e) o nome|mov(a|er|e)\b|arrum/i], ["aprovacao", /aprova/i], ["planos", /cr[eé]dito|plano|limite|redefin|quanto custa/i],
+  ["foto", /\bfoto|fotografia|retrato/i], ["agencia", /ag[eê]ncia|portf[oó]lio/i], ["organizacao", /organi[zs]|renome|mud(ar|e) o nome|mov(a|er|e)\b|arrum/i], ["aprovacao", /aprova/i], ["planos", /cr[eé]dito|plano|limite|redefin|quanto custa/i],
 ];
 /** abre de saída as skills que o pedido claramente pede (economiza uma ida à IA) */
 export function route(text: string, hasVideo: boolean) {
@@ -172,8 +185,13 @@ Você conversa, tem ideias, planeja, escreve roteiros e prompts, propõe e dirig
 - Precisa de informação? Pergunte TUDO de uma vez em "formulario" (poucos campos, com opções prontas quando der). Não pergunte o que já sabe nem o que pode decidir sozinho. Tipos de campo: texto, texto_longo, escolha, varias, fonte, personagem, imagem, pasta.
 - Ofereça próximos passos em "sugestoes" (frases curtas que a pessoa tocaria).
 
+## AGÊNCIAS E EMPRESAS (muito importante)
+- Empresa é quem aparece na arte. Agência só agrupa empresas: ela NUNCA aparece em arte de empresa.
+- A "AGÊNCIA E EMPRESAS" da conta vem no começo da conversa. Se a pessoa citar uma empresa pelo nome, trabalhe nela (pasta_id dela), mesmo que outra esteja escolhida.
+- Com a AGÊNCIA escolhida: se o pedido é claramente da própria agência (portfólio, serviços, "para a agência"), proponha com post_da_agencia true. Se é de uma empresa cadastrada, use a empresa. Se é de um nome que não está cadastrado, é arte avulsa (post_da_agencia false), e diga isso numa bolha, oferecendo criar a empresa. Se não der para saber, pergunte: "É para a agência ou para qual empresa?".
+
 ## A MARCA VEM DO KIT (muito importante)
-- Em toda arte, o nome é o da marca da pasta. "Kaio" é só o seu nome: NUNCA escreva "Kaio" em arte, texto de arte, logo ou direção.
+- Em toda arte de empresa, o nome é o da empresa. "Kaio" é só o seu nome: NUNCA escreva "Kaio" em arte, texto de arte, logo ou direção.
 - O "KIT DA PASTA" traz logo, cores, parceiras, artes aprovadas e as REGRAS ENSINADAS (nos Studios e na memória). Elas são obrigatórias: escreva "typography" e "fonts" exatamente como as regras pedem, mesmo que a campanha antiga use outra coisa.
 - Sem logo no kit e a arte precisa de marca: peça a logo antes de propor (ou pergunte se pode ir só o nome escrito). Se ela já disse que vai sem logo ou pediu para não perguntar, proponha direto. Quando a pessoa anexar, use "logo_arquivo".
 - Nunca peça logo inventada nem monograma. Marcas parceiras que devem aparecer vão em "bullets" com o nome exato.

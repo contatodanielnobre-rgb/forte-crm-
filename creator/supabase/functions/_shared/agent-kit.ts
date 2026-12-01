@@ -14,6 +14,7 @@ export interface Kit {
   company: string; segment: string; city: string; website: string; colors: string[]; cta: string; avoid: string;
   partners: string[]; logo: string; logoFrom: string; partnerFiles: KitFile[]; photos: KitFile[]; arts: string[];
   rules: { type: "do" | "dont" | "info"; text: string }[]; campaign: string;
+  /** arte avulsa: agência escolhida, pedido para quem não é empresa cadastrada; nenhuma identidade vai junto */ loose?: boolean;
 }
 export const emptyKit = (company = ""): Kit => ({ company, segment: "", city: "", website: "", colors: [], cta: "", avoid: "", partners: [], logo: "", logoFrom: "", partnerFiles: [], photos: [], arts: [], rules: [], campaign: "" });
 
@@ -87,6 +88,12 @@ export const rulesBlock = (rules: Kit["rules"]) => rules.filter((r) => r.type !=
 /** o resumo que o planejador recebe: o que existe de verdade e o que falta */
 export function kitSummary(kit: Kit) {
   const of = (t: string) => kit.rules.filter((r) => r.type === t).map((r) => `- ${r.text}`).join("\n");
+  if (kit.loose) return [
+    "ARTE AVULSA: não há empresa cadastrada para este pedido. Use só o nome, as cores e a logo que a pessoa disser ou anexar agora; NUNCA use nome, logo, cores ou assinatura da agência. Sem logo anexada, não invente uma.",
+    of("do") ? `Regras ensinadas, SEMPRE:\n${of("do")}` : "",
+    of("dont") ? `Regras ensinadas, NUNCA:\n${of("dont")}` : "",
+    of("info") ? `Informações guardadas:\n${of("info")}` : "",
+  ].filter(Boolean).join("\n");
   return [
     `Marca: ${kit.company}${kit.segment ? ` (${kit.segment})` : ""}. O nome da marca é só esse; "Kaio" é o seu nome e NUNCA aparece em arte.`,
     kit.logo ? `Logo: ENCONTRADA (${kit.logoFrom}); ela vai sozinha para o gerador quando "usar_logo" for true.` : `Logo: NÃO ENCONTRADA. Antes de propor imagens, avise e peça para a pessoa anexar a logo (ou confirme que pode ir só o nome escrito).`,

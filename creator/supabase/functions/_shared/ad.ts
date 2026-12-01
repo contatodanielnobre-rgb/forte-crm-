@@ -70,7 +70,7 @@ export function adFormBlock(f: AdForm): string {
     ? [f.price.from && `preço antigo "${f.price.from}"`, f.price.to && `preço atual "${f.price.to}"`, f.price.discount && `desconto "${f.price.discount}"`, f.price.installments && `parcelamento "${f.price.installments}"`, f.price.deadline && `prazo "${f.price.deadline}"`, f.price.conditions && `condições "${f.price.conditions}"`].filter(Boolean).join("; ") || "mostrar o valor que aparecer no pedido"
     : "NÃO mostrar preço na arte (nem valores, nem parcelas)";
   return [
-    `- Empresa (grafia EXATA): "${f.company}"`,
+    f.company ? `- Empresa (grafia EXATA): "${f.company}"` : "- Empresa: sem marca cadastrada; escreva somente nomes que o pedido ou os anexos trouxerem, sem inventar assinatura",
     `- Ramo: ${f.segment || "não informado"}${f.city ? ` · ${f.city}` : ""}`,
     g ? `- Objetivo: ${g.label}${f.date ? ` (${f.date})` : ""}` : f.date ? `- Data/ocasião: ${f.date}` : "",
     f.website ? `- Site: ${f.website}` : "",
@@ -162,7 +162,7 @@ export function adPlanSystem(o: { baseDoc?: string | null; brandDoc?: string | n
 ${nicheBlock(o.niche)}
 
 ${codesBlock(o.codes)}
-${o.baseDoc ? `\n# TREINAMENTO DA AGÊNCIA (aprendido com anúncios reais escolhidos pela equipe; siga o nível e o estilo)\n${o.baseDoc.slice(0, 9000)}\n` : ""}${o.brandDoc ? `\n# TREINAMENTO DESTA EMPRESA (prevalece sobre o da agência)\n${o.brandDoc.slice(0, 5000)}\n` : ""}${o.extra ? `\n# REGRAS EXTRAS DA AGÊNCIA\n${o.extra}\n` : ""}
+${o.baseDoc ? `\n# TREINAMENTO DA CASA (aprendido com anúncios reais escolhidos pela equipe; siga o nível e o estilo)\n${o.baseDoc.slice(0, 9000)}\n` : ""}${o.brandDoc ? `\n# TREINAMENTO DESTA EMPRESA (prevalece sobre o da agência)\n${o.brandDoc.slice(0, 5000)}\n` : ""}${o.extra ? `\n# REGRAS EXTRAS DA AGÊNCIA\n${o.extra}\n` : ""}
 # CÓDIGOS DISPONÍVEIS (escolha de 2 a 5 por versão, os que combinam)
 ${catalogLine()}
 
@@ -367,7 +367,7 @@ export function buildAdPrompt(o: { form: AdForm; concept: AdConcept; format: str
 You are an award-level art director and commercial photographer. The result must look like a real campaign designed by a professional studio for this exact business, ready to run as a paid ad. It must NOT look AI-generated.
 
 ## CLIENT
-"${f.company}"${f.segment ? `, ${f.segment}` : ""}${f.city ? `, ${f.city}, Brazil` : ", Brazil"}. Goal: ${goalOf(f)?.label ?? "sell"}${f.date ? ` (${f.date})` : ""}.
+${f.company ? `"${f.company}"` : "an advertiser (write only names given in the request)"}${f.segment ? `, ${f.segment}` : ""}${f.city ? `, ${f.city}, Brazil` : ", Brazil"}. Goal: ${goalOf(f)?.label ?? "sell"}${f.date ? ` (${f.date})` : ""}.
 Angle of this version: ${c.angle || c.name}. Audience: ${c.audience || "local customers"}.
 
 ## FORMAT AND SAFE AREA
@@ -408,7 +408,7 @@ const typeLock = (p: AdFontPlan | undefined, attach: AdAttach[]) => { const l = 
 export function buildAdAdaptPrompt(o: { form: AdForm; concept: AdConcept; format: string; attach: AdAttach[]; fonts?: AdFontPlan }): string {
   const texts = textList(o.concept, o.form.company, o.attach.some((a) => a.role === "logo"));
   return `# TASK: ADAPT AN APPROVED AD TO ANOTHER PLACEMENT
-Image 1 is the approved ad for "${o.form.company}". Redesign it for the new canvas as the same campaign: same photography, product, people, palette, typography, logo and exact texts. Recompose and extend the background naturally; do not stretch, crop away or squeeze anything; do not add new elements.
+Image 1 is the approved ad${o.form.company ? ` for "${o.form.company}"` : ""}. Redesign it for the new canvas as the same campaign: same photography, product, people, palette, typography, logo and exact texts. Recompose and extend the background naturally; do not stretch, crop away or squeeze anything; do not add new elements.
 
 ## NEW FORMAT
 ${safeZone(o.format)}
@@ -424,7 +424,7 @@ ${anti(o.form)}`;
 export function buildAdUpscalePrompt(o: { form: AdForm; concept: AdConcept; format: string; attach: AdAttach[]; fonts?: AdFontPlan }): string {
   const texts = textList(o.concept, o.form.company, o.attach.some((a) => a.role === "logo"));
   return `# TASK: DELIVER THE FINAL HIGH-QUALITY VERSION OF AN APPROVED DRAFT
-Image 1 is the draft the client approved for "${o.form.company}". Reproduce the SAME design faithfully: same composition, positions, colors, subjects and lighting. Raise the craft: sharp photographic detail, real textures, perfect lettering, clean edges. Fix any misspelled, warped or unreadable text using the exact list below, and rebuild the product and logo from their original photos.
+Image 1 is the draft the client approved${o.form.company ? ` for "${o.form.company}"` : ""}. Reproduce the SAME design faithfully: same composition, positions, colors, subjects and lighting. Raise the craft: sharp photographic detail, real textures, perfect lettering, clean edges. Fix any misspelled, warped or unreadable text using the exact list below, and rebuild the product and logo from their original photos.
 
 ## FORMAT
 ${safeZone(o.format)}
@@ -445,7 +445,7 @@ export function buildAdRefinePrompt(o: { form: AdForm; concept: AdConcept; forma
   const marked = marks.length ? `## MARKED AREAS (red numbered circles in the marked copy)\n${marks.join("\n")}\n${o.adjust!.only_marked ? "Change ONLY what is inside these areas. Everything outside them must remain exactly as in image 1, pixel for pixel." : "Do these first; outside them change only what the written request asks."}\n\n` : "";
   const images = o.attach.some((a) => a.role === "client") ? "## THE CLIENT'S IMAGES\nThe client numbers their own images 1, 2, 3 (see the attached list). When the request says \"image 2\" or \"imagem 2\", it means the client's image 2, not the second attachment.\n\n" : "";
   return `# TASK: EDIT AN EXISTING AD
-Image 1 is the current ad of "${o.form.company}". Do EVERY item of the requested change, completely and literally. Whatever was not requested stays exactly as it is (composition, texts, typography, colors, product, logo). Do not add your own ideas.
+Image 1 is the current ad${o.form.company ? ` of "${o.form.company}"` : ""}. Do EVERY item of the requested change, completely and literally. Whatever was not requested stays exactly as it is (composition, texts, typography, colors, product, logo). Do not add your own ideas.
 
 ## REQUESTED CHANGE (written by the client; do all of it)
 ${o.feedback}
