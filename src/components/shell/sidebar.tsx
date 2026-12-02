@@ -6,6 +6,7 @@ import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Vide
 import { cn } from "@/lib/utils";
 import type { Role } from "@/db/schema";
 import { can, type Permission } from "@/lib/permissions";
+import { Megaphone } from "lucide-react";
 
 export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; perm: Permission }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, perm: "dashboard.view" },
@@ -21,6 +22,7 @@ export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; p
   { href: "/ranking", label: "Ranking de Vendas", icon: Trophy, perm: "ranking.view" },
   { href: "/sales-cop", label: "SALES COP AI", icon: ShieldCheck, perm: "salescop.view" },
   { href: "/criador", label: "Criador de Conteúdo", icon: Wand2, perm: "creator.use" },
+  { href: "/social-midia", label: "Cliente Social Mídia", icon: Megaphone, perm: "approvals.manage" },
   { href: "/aprovacoes", label: "Aprovações", icon: CheckCheck, perm: "approvals.manage" },
   { href: "/configuracoes", label: "Configurações", icon: Settings, perm: "settings.manage" },
 ];

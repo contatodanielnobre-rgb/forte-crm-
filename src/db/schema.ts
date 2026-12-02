@@ -453,6 +453,41 @@ export const approvalRevisions = pgTable("approval_revisions", {
   updatedAt: updatedAt(),
 }, (t) => [index("approval_revisions_idx").on(t.approvalId, t.createdAt), index("approval_revisions_status_idx").on(t.status)]);
 
+// ───────────── Cliente Social Mídia (roteiros e entregas aprovados pelo cliente por link) ─────────────
+// Tabelas criadas por migrations-extra/0001_social_midia.sql (aplicado pelo npm run db:migrate).
+/** Uma campanha mensal de um cliente: 4 semanas, cada uma com roteiro (etapa 1) e entrega no Drive (etapa 2). */
+export const socialCampaigns = pgTable("social_campaigns", {
+  id: id(),
+  /** parte secreta do link do cliente */
+  token: text("token").notNull().unique(),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  clientName: text("client_name").notNull(),
+  name: text("name").notNull(),
+  responsibleId: text("responsible_id").references(() => users.id, { onDelete: "set null" }),
+  createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+  scriptSentAt: timestamp("script_sent_at", { withTimezone: true }),
+  deliverySentAt: timestamp("delivery_sent_at", { withTimezone: true }),
+  viewedAt: timestamp("viewed_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("social_campaigns_client_idx").on(t.clientId, t.createdAt)]);
+
+/** Cada semana de cada etapa. stage: ROTEIRO | ENTREGA · decision: PENDENTE | APROVADO | AJUSTE */
+export const socialItems = pgTable("social_items", {
+  id: id(),
+  campaignId: text("campaign_id").notNull().references(() => socialCampaigns.id, { onDelete: "cascade" }),
+  stage: text("stage").notNull(),
+  week: integer("week").notNull(),
+  content: text("content"),
+  driveUrl: text("drive_url"),
+  decision: text("decision").notNull().default("PENDENTE"),
+  comment: text("comment"),
+  /** o pedido de alteração anterior, guardado quando a equipe corrige e manda de novo */
+  previousComment: text("previous_comment"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("social_items_week_idx").on(t.campaignId, t.stage, t.week)]);
+
 export const financeCategories = pgTable("finance_categories", {
   id: id(),
   name: text("name").notNull().unique(),
