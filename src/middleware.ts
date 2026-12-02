@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 
-const PUBLIC = ["/login", "/setup", "/privacidade", "/api/health", "/api/salescop/routine", "/api/salescop/whatsapp", "/api/chat/whatsapp", "/api/chat/scheduler", "/aprovar/", "/api/aprovar/", "/reaprovar/", "/api/agente", "/afiliado/", "/indicacao/"]; // rotas do SALES COP/FORTE CHAT são protegidas por segredo próprio (CRON_SECRET / WHATSAPP_VERIFY_TOKEN); /aprovar é o link do cliente, protegido pela parte secreta; /afiliado é o portal do afiliado (sessão própria) e /indicacao o link público de indicação
+const PUBLIC = ["/login", "/setup", "/privacidade", "/api/health", "/api/salescop/routine", "/api/salescop/whatsapp", "/api/chat/whatsapp", "/api/chat/scheduler", "/aprovar/", "/api/aprovar/", "/reaprovar/", "/api/agente", "/afiliado/", "/indicacao/", "/api/leads/entrada", "/contato"]; // rotas do SALES COP/FORTE CHAT são protegidas por segredo próprio (CRON_SECRET / WHATSAPP_VERIFY_TOKEN); /aprovar é o link do cliente, protegido pela parte secreta; /afiliado é o portal do afiliado (sessão própria) e /indicacao o link público de indicação
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (PUBLIC.some((p) => pathname.startsWith(p)) || pathname.startsWith("/_next") || pathname.startsWith("/brand") || pathname.startsWith("/chat/") || pathname === "/favicon.ico" || pathname === "/afiliado") return NextResponse.next();
