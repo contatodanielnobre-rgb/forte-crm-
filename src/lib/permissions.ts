@@ -13,11 +13,13 @@ export type Permission =
   // CRIADOR DE CONTEÚDO (IA): carrosséis, logos, thumbnails e vídeos. Só gestão usa (gasta créditos de IA).
   | "creator.use"
   // APROVAÇÕES: enviar carrosséis por link para o cliente aprovar e acompanhar as respostas
-  | "approvals.manage";
+  | "approvals.manage"
+  // AFILIADOS: view = vê afiliados, indicações e comissões e cadastra afiliados; payouts = paga/recusa saques e muda as regras do programa
+  | "affiliates.view" | "affiliates.payouts";
 
 const MATRIX: Record<Role, Permission[]> = {
-  ADMIN: ["creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "finance.manage", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "settings.manage", "users.manage", "goals.manage", "scoring.manage", "awards.manage", "demo.manage", "salescop.view", "salescop.manage", "salescop.settings", "chat.view", "chat.viewAll", "chat.manage"],
-  GESTOR: ["creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "salescop.view", "salescop.manage", "chat.view", "chat.viewAll", "chat.manage"],
+  ADMIN: ["creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "finance.manage", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "settings.manage", "users.manage", "goals.manage", "scoring.manage", "awards.manage", "demo.manage", "salescop.view", "salescop.manage", "salescop.settings", "chat.view", "chat.viewAll", "chat.manage", "affiliates.view", "affiliates.payouts"],
+  GESTOR: ["creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "salescop.view", "salescop.manage", "chat.view", "chat.viewAll", "chat.manage", "affiliates.view"],
   COMERCIAL: ["dashboard.view", "pipeline.view", "pipeline.manage", "clients.view", "agenda.view", "meetings.view", "ranking.view", "salescop.view", "chat.view"],
   OPERACIONAL: ["approvals.manage", "dashboard.view", "clients.view", "agenda.view", "journey.manage", "meetings.view", "ranking.view", "chat.view"],
 };

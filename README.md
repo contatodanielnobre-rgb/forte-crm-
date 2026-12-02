@@ -157,3 +157,11 @@ Menu **FORTE CHAT** (`/forte-chat`) + **Minhas Tarefas** (`/forte-chat/tarefas`)
 **Webhook:** o app da Meta aceita uma URL — a já cadastrada `https://<dominio>/api/salescop/whatsapp` passou a atender os dois módulos (equipe → SALES COP; contatos → FORTE CHAT). `/api/chat/whatsapp` é equivalente. Com `WHATSAPP_APP_SECRET` a assinatura é obrigatória.
 
 **Para ativar em produção:** `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_BUSINESS_ACCOUNT_ID` (modelos), `BLOB_READ_WRITE_TOKEN` (arquivos; uploads acima de 4 MB vão direto do navegador para o Blob) e `CRON_SECRET` + um agendador externo (cron-job.org) chamando `/api/chat/scheduler` a cada 1–5 min. A tela **Integração** mostra o checklist do que falta. Fotos de perfil não são disponibilizadas pela Cloud API (o chat usa iniciais).
+
+## Programa de afiliados
+
+- **Equipe** (`/afiliados`, Admin e Gestor): cadastra/aprova/bloqueia afiliados, liga leads ou clientes que chegaram por fora do link, vê o painel de cada afiliado. **Só o Admin** paga ou recusa saques (anexando o comprovante) e muda as regras.
+- **Afiliado** (`/afiliado`, login próprio, separado da equipe): cards de contas ativas, comissão total, saques, saldo a liberar e disponível (+ Sacar), liberações futuras, link de indicação com divisão entre comissão e desconto do indicado, histórico de saques, extrato de indicações e dados bancários. Cadastro em `/afiliado/cadastro` (fica aguardando aprovação).
+- **Link público** `/indicacao/<código>`: formulário que cria o lead na etapa padrão (origem "Indicação"), já marcado com o afiliado e com o desconto prometido nas observações.
+- **Comissão única por indicação**: % do valor do contrato (total − desconto) gerada no 1º pagamento do cliente indicado registrado no Financeiro; fica "a liberar" pelos dias de carência e depois vira saldo disponível. Se o pagamento for removido, a comissão é refeita sobre o próximo pagamento (ou some). Nada no Financeiro foi alterado: o cálculo roda ao abrir as telas de afiliados (`src/lib/affiliates/core.ts`).
+- Padrões (editáveis na tela): 10% para dividir, 10% de comissão sugerida, 30 dias para liberar, saque mínimo R$ 50. Migração `0008_afiliados` (só tabelas novas). Opcional: `NEXT_PUBLIC_APP_URL` para fixar o endereço usado nos links.
