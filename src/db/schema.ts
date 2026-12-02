@@ -875,4 +875,91 @@ export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
   user: one(users, { fields: [auditLogs.userId], references: [users.id] }),
 }));
 
+// ───────────── PROGRAMA DE AFILIADOS ─────────────
+// Parceiros que indicam clientes para a Forte. Têm login próprio (portal /afiliado), separado dos usuários da equipe.
+/** status: PENDENTE (cadastro aguardando aprovação) | ATIVO | BLOQUEADO */
+export const affiliates = pgTable("affiliates", {
+  id: id(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  phone: text("phone"),
+  document: text("document"), // CPF ou CNPJ do afiliado
+  passwordHash: text("password_hash").notNull(),
+  status: text("status").notNull().default("ATIVO"),
+  maxPercent: numeric("max_percent", { precision: 5, scale: 2 }), // teto para dividir entre comissão e desconto; vazio = padrão do programa
+  // Dados bancários para o saque
+  bankName: text("bank_name"),
+  bankAgency: text("bank_agency"),
+  bankAccount: text("bank_account"),
+  pixKey: text("pix_key"),
+  holderName: text("holder_name"),
+  holderDocument: text("holder_document"),
+  notes: text("notes"),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Links de indicação: cada link guarda a divisão escolhida entre comissão do afiliado e desconto do indicado. */
+export const affiliateLinks = pgTable("affiliate_links", {
+  id: id(),
+  affiliateId: text("affiliate_id").notNull().references(() => affiliates.id, { onDelete: "cascade" }),
+  code: text("code").notNull().unique(),
+  commissionPercent: numeric("commission_percent", { precision: 5, scale: 2 }).notNull(),
+  discountPercent: numeric("discount_percent", { precision: 5, scale: 2 }).notNull().default("0"),
+  active: boolean("active").notNull().default(true),
+  clicks: integer("clicks").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [index("affiliate_links_affiliate_idx").on(t.affiliateId)]);
+
+/** Uma indicação = um lead (e depois cliente) vindo de um afiliado. Percentuais ficam congelados na indicação. */
+export const affiliateReferrals = pgTable("affiliate_referrals", {
+  id: id(),
+  affiliateId: text("affiliate_id").notNull().references(() => affiliates.id, { onDelete: "cascade" }),
+  linkId: text("link_id").references(() => affiliateLinks.id, { onDelete: "set null" }),
+  leadId: text("lead_id").unique().references(() => leads.id, { onDelete: "set null" }),
+  clientId: text("client_id").unique().references(() => clients.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  company: text("company"),
+  email: text("email"),
+  phone: text("phone"),
+  commissionPercent: numeric("commission_percent", { precision: 5, scale: 2 }).notNull(),
+  discountPercent: numeric("discount_percent", { precision: 5, scale: 2 }).notNull().default("0"),
+  createdAt: createdAt(),
+}, (t) => [index("affiliate_referrals_affiliate_idx").on(t.affiliateId)]);
+
+/**
+ * Comissão ÚNICA por indicação: % sobre o valor do contrato do cliente indicado, criada quando ele faz o 1º pagamento
+ * (payment_id = pagamento que disparou). status: ATIVA | CANCELADA. Liberada quando release_at <= agora.
+ */
+export const affiliateCommissions = pgTable("affiliate_commissions", {
+  id: id(),
+  affiliateId: text("affiliate_id").notNull().references(() => affiliates.id, { onDelete: "cascade" }),
+  referralId: text("referral_id").notNull().unique().references(() => affiliateReferrals.id, { onDelete: "cascade" }),
+  paymentId: text("payment_id").references(() => payments.id, { onDelete: "set null" }),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  baseAmount: money("base_amount"), // valor do contrato (total - desconto)
+  percent: numeric("percent", { precision: 5, scale: 2 }).notNull(),
+  amount: money("amount"),
+  paidAt: timestamp("paid_at", { withTimezone: true }).notNull(), // data do 1º pagamento do cliente
+  releaseAt: timestamp("release_at", { withTimezone: true }).notNull(),
+  status: text("status").notNull().default("ATIVA"),
+  cancelReason: text("cancel_reason"),
+  createdAt: createdAt(),
+}, (t) => [index("affiliate_commissions_affiliate_idx").on(t.affiliateId, t.releaseAt)]);
+
+/** Pedido de saque. status: PENDENTE | PAGO | RECUSADO */
+export const affiliateWithdrawals = pgTable("affiliate_withdrawals", {
+  id: id(),
+  affiliateId: text("affiliate_id").notNull().references(() => affiliates.id, { onDelete: "cascade" }),
+  amount: money("amount"),
+  status: text("status").notNull().default("PENDENTE"),
+  bank: jsonb("bank").$type<Record<string, string | null>>(), // cópia dos dados bancários no momento do pedido
+  receiptUrl: text("receipt_url"),
+  notes: text("notes"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+  processedBy: text("processed_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [index("affiliate_withdrawals_affiliate_idx").on(t.affiliateId, t.requestedAt)]);
+
 export { sql };
