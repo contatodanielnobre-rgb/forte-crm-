@@ -4,6 +4,7 @@ import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
 import { NotificationWatcher } from "./notification-watcher";
 import { ToastProvider } from "@/components/toast";
+import { AppTour } from "./app-tour";
 import type { SessionUser } from "@/lib/auth";
 import { markNotificationsRead } from "@/app/(app)/actions";
 
@@ -15,6 +16,7 @@ export function AppShell({ user, companyName, notifications, unread, children }:
   const markRead = React.useCallback(async () => { setLive((s) => ({ ...s, unread: 0 })); await markNotificationsRead(); }, []);
   return (
     <ToastProvider>
+      <AppTour />
       <NotificationWatcher initial={notifications} onData={setLive} />
       <Sidebar role={user.role} open={open} onClose={() => setOpen(false)} companyName={companyName} />
       <div className="lg:pl-[260px] min-h-screen flex flex-col">
