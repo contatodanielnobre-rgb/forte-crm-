@@ -316,7 +316,7 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
             <p className="text-xs text-muted pt-2 border-t border-line">Trocar senha (opcional)</p>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" /></Field>
-              <Field label="Nova senha"><input name="newPassword" type="password" className="input" autoComplete="new-password" /></Field>
+              <Field label="Nova senha"><input name="newPassword" type="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" autoComplete="new-password" /></Field>
             </div>
             <div className="flex justify-end"><SubmitButton>Salvar</SubmitButton></div>
           </ActionForm>

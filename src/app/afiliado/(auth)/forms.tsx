@@ -29,7 +29,7 @@ export function SignupForm() {
         <div><label className="label">WhatsApp</label><input key={"p" + v("phone")} name="phone" className="input" placeholder="(85) 99999-9999" defaultValue={v("phone")} required /></div>
         <div><label className="label">CPF/CNPJ</label><input key={"d" + v("document")} name="document" className="input" defaultValue={v("document")} /></div>
       </div>
-      <div><label className="label">Crie uma senha</label><input name="password" type="password" className="input" minLength={6} required /></div>
+      <div><label className="label">Crie uma senha</label><input name="password" type="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" required /></div>
       {state?.error && <p className="text-sm text-red-600 bg-red-600/10 rounded-xl px-3 py-2">{state.error}</p>}
       <button className="btn-primary w-full" disabled={pending}><UserPlus size={16} /> {pending ? "Enviando..." : "Enviar cadastro"}</button>
       <p className="text-sm text-muted text-center">Já tem acesso? <Link href="/afiliado/entrar" className="text-brand font-medium">Entrar</Link></p>

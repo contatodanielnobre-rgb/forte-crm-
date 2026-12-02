@@ -6,6 +6,7 @@ import { db, t } from "@/db";
 import { run } from "@/lib/affiliates/result";
 import { requirePermission, hashPassword } from "@/lib/auth";
 import { audit } from "@/lib/audit";
+import { assertStrongPassword, passwordError } from "@/lib/password";
 import { saveFile } from "@/lib/storage";
 import { optStr } from "@/lib/zod";
 import { num } from "@/lib/format";
@@ -20,7 +21,7 @@ const reval = (id?: string) => { revalidatePath("/afiliados"); if (id) revalidat
 export async function createAffiliate(fd: FormData) { return run(() => _createAffiliate(fd)); }
 async function _createAffiliate(fd: FormData) {
   const user = await requirePermission("affiliates.view");
-  const p = z.object({ name: z.string().trim().min(2, "Informe o nome"), email: z.email("E-mail inválido"), phone: optStr, document: optStr, password: z.string().min(6, "Senha inicial com no mínimo 6 caracteres"), maxPercent: optPct, notes: optStr }).safeParse(obj(fd));
+  const p = z.object({ name: z.string().trim().min(2, "Informe o nome"), email: z.email("E-mail inválido"), phone: optStr, document: optStr, password: z.string().refine((v) => !passwordError(v), passwordError("") ?? ""), maxPercent: optPct, notes: optStr }).safeParse(obj(fd));
   if (!p.success) throw new Error(p.error.issues[0].message);
   const email = p.data.email.toLowerCase().trim();
   const [exists] = await db.select({ id: t.affiliates.id }).from(t.affiliates).where(eq(t.affiliates.email, email));
@@ -36,7 +37,7 @@ async function _updateAffiliate(id: string, fd: FormData) {
   const p = z.object({ name: z.string().trim().min(2, "Informe o nome"), phone: optStr, document: optStr, maxPercent: optPct, notes: optStr, newPassword: optStr }).safeParse(obj(fd));
   if (!p.success) throw new Error(p.error.issues[0].message);
   const set: Partial<typeof t.affiliates.$inferInsert> = { name: p.data.name, phone: p.data.phone, document: p.data.document, notes: p.data.notes, maxPercent: p.data.maxPercent === null ? null : p.data.maxPercent.toFixed(2) };
-  if (p.data.newPassword) { if (p.data.newPassword.length < 6) throw new Error("A nova senha precisa ter no mínimo 6 caracteres."); set.passwordHash = await hashPassword(p.data.newPassword); }
+  if (p.data.newPassword) { assertStrongPassword(p.data.newPassword); set.passwordHash = await hashPassword(p.data.newPassword); }
   await db.update(t.affiliates).set(set).where(eq(t.affiliates.id, id));
   await audit(user.id, "update", "affiliate", id, `Afiliado ${p.data.name} atualizado${p.data.newPassword ? " (senha redefinida)" : ""}`);
   reval(id);
