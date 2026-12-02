@@ -232,6 +232,18 @@ export async function uploadDocument(clientId: string, fd: FormData) {
   await audit(user.id, "create", "document", clientId, `Documento ${s.name} anexado`);
   reval(clientId);
 }
+export async function addDocumentLink(clientId: string, fd: FormData) {
+  const { user } = await assertClientAccess(clientId, "clients.view");
+  const p = z.object({
+    name: z.string().trim().min(2, "Informe um nome para o link"),
+    url: z.string().trim().url("Cole um link válido (começando com https://)").refine((v) => /^https?:\/\//i.test(v), "O link precisa começar com https://"),
+    category: z.string().trim().optional(),
+  }).safeParse(toObj(fd));
+  if (!p.success) throw new Error(p.error.issues[0]?.message ?? "Dados inválidos.");
+  await db.insert(t.documents).values({ name: p.data.name, url: p.data.url, mimeType: "text/uri-list", category: p.data.category || "briefing", clientId, uploadedBy: user.id });
+  await audit(user.id, "create", "document", clientId, `Link ${p.data.name} salvo`);
+  reval(clientId);
+}
 export async function deleteDocument(clientId: string, docId: string) {
   await assertClientAccess(clientId, "clients.manage");
   await db.delete(t.documents).where(and(eq(t.documents.id, docId), eq(t.documents.clientId, clientId)));
