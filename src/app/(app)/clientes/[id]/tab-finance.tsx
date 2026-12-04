@@ -1,7 +1,10 @@
 import { Kpi, Badge, Field, SubmitButton } from "@/components/ui";
 import { ActionForm, ActionButton } from "@/components/action-form";
 import { ModalButton, CloseOnDone } from "@/components/modal-button";
-import { Wallet, CheckCircle2, Clock, AlertTriangle, Plus, Trash2, Receipt } from "lucide-react";
+import { Wallet, CheckCircle2, Clock, AlertTriangle, Plus, Trash2, Receipt, MessageCircle } from "lucide-react";
+import { billingMessage, getBillingSettings, installmentLabel, pixForInstallment, waDigits } from "@/lib/services/billing";
+import { portalPath } from "@/lib/portal";
+import { publicBase } from "@/lib/approvals/shared";
 import { brl, fmtDate, toInputDate, num } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { addPayment, deletePayment, addInstallment, setInstallmentStatus } from "../actions";
@@ -10,10 +13,17 @@ import type { ClientBundle } from "./data";
 const TONE: Record<string, "gray" | "green" | "amber" | "red" | "blue"> = { PENDENTE: "gray", PAGO: "green", PARCIAL: "blue", ATRASADO: "red", CANCELADO: "gray" };
 const LABEL: Record<string, string> = { PENDENTE: "Pendente", PAGO: "Pago", PARCIAL: "Parcialmente pago", ATRASADO: "Em atraso", CANCELADO: "Cancelado" };
 
-export function TabFinance({ b }: { b: ClientBundle }) {
+export async function TabFinance({ b }: { b: ClientBundle }) {
   const { client: c, finance: f, user } = b;
   const canEdit = can(user.role, "finance.manage");
   const soon = f.installments.filter((i) => i.status === "PENDENTE" && (+i.dueDate - Date.now()) / 864e5 <= 7);
+  const billing = await getBillingSettings();
+  const portalUrl = c.portalToken && publicBase() ? `${publicBase()}${portalPath(c.portalToken)}` : null;
+  const phone = waDigits(c.whatsapp ?? c.phone);
+  const chargeLink = (i: (typeof f.installments)[number]) => {
+    const text = billingMessage({ clientName: c.name, label: installmentLabel(i), amount: (num(i.amount) - (paidByInst.get(i.id) ?? 0)).toFixed(2), dueDate: i.dueDate, portalUrl, pix: pixForInstallment(billing, { id: i.id, amount: (num(i.amount) - (paidByInst.get(i.id) ?? 0)).toFixed(2) }) });
+    return `https://wa.me/${phone ?? ""}?text=${encodeURIComponent(text)}`;
+  };
   const paidByInst = new Map<string, number>(); f.payments.forEach((p) => p.installmentId && paidByInst.set(p.installmentId, (paidByInst.get(p.installmentId) ?? 0) + num(p.amount)));
   return (
     <div className="space-y-5">
@@ -43,7 +53,7 @@ export function TabFinance({ b }: { b: ClientBundle }) {
           <table className="table"><thead><tr><th>#</th><th>Descrição</th><th>Vencimento</th><th>Valor</th><th>Pago</th><th>Status</th><th></th></tr></thead>
             <tbody>{f.installments.map((i) => (
               <tr key={i.id}><td className="text-muted">{i.number === 0 ? "E" : i.number}</td><td>{i.description}</td><td>{fmtDate(i.dueDate)}</td><td className="tabular-nums font-medium">{brl(i.amount)}</td><td className="tabular-nums text-muted">{brl(paidByInst.get(i.id) ?? 0)}</td><td><Badge tone={TONE[i.status]}>{LABEL[i.status]}</Badge></td>
-                <td className="text-right whitespace-nowrap">{canEdit && i.status !== "PAGO" && i.status !== "CANCELADO" && (
+                <td className="text-right whitespace-nowrap">{i.status !== "PAGO" && i.status !== "CANCELADO" && <a href={chargeLink(i)} target="_blank" rel="noopener noreferrer" className="btn-ghost btn-sm text-emerald-600" title="Abrir o WhatsApp com a mensagem de cobrança pronta"><MessageCircle size={14} />Cobrar</a>}{canEdit && i.status !== "PAGO" && i.status !== "CANCELADO" && (
                   <ModalButton label="Receber" title={`Registrar pagamento — ${i.description}`} className="btn-primary btn-sm" size="sm">
                     <CloseOnDone action={addPayment.bind(null, c.id)} success="Pagamento registrado." className="space-y-3">
                       <input type="hidden" name="installmentId" value={i.id} />

@@ -119,6 +119,8 @@ export const clients = pgTable("clients", {
   closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
   status: clientStatusEnum("status").notNull().default("ONBOARDING"),
   isDemo: boolean("is_demo").notNull().default(false),
+  /** link secreto do Portal do cliente (/portal/[token]); coluna criada por migrations-extra/0004_client_portal.sql */
+  portalToken: text("portal_token"),
   notes: text("notes"),
   ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
   leadId: text("lead_id").unique().references(() => leads.id, { onDelete: "set null" }),
