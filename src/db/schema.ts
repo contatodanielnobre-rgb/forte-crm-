@@ -253,11 +253,14 @@ export const tasks = pgTable("tasks", {
   // SALES COP: tarefas comerciais vinculadas a lead, com prioridade e origem
   leadId: text("lead_id").references(() => leads.id, { onDelete: "set null" }),
   priority: aiPriorityEnum("priority").notNull().default("MEDIA"),
-  source: text("source").notNull().default("manual"), // manual | salescop
+  source: text("source").notNull().default("manual"), // manual | salescop | kanban
   planItemId: text("plan_item_id"),
+  // Organizador de Tarefas (Kanban)
+  category: text("category").notNull().default("geral"),
+  position: integer("position").notNull().default(0),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [index("tasks_client_idx").on(t.clientId), index("tasks_assignee_idx").on(t.assigneeId), index("tasks_lead_idx").on(t.leadId)]);
+}, (t) => [index("tasks_client_idx").on(t.clientId), index("tasks_assignee_idx").on(t.assigneeId), index("tasks_lead_idx").on(t.leadId), index("tasks_status_idx").on(t.status)]);
 
 // ───────────── Relatórios ao cliente ─────────────
 export const reports = pgTable("reports", {
