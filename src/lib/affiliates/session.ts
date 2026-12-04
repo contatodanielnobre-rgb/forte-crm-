@@ -2,13 +2,14 @@ import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SignJWT, jwtVerify } from "jose";
+import { authSecret } from "@/lib/secret";
 import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
 
 /** Sessão do portal do afiliado — cookie e "audience" próprios, separada da sessão da equipe. */
 const COOKIE = "forte_affiliate";
 const AUD = "forte-affiliate";
-const secret = () => new TextEncoder().encode(process.env.AUTH_SECRET || "dev-secret-change-me");
+const secret = () => authSecret();
 
 export async function createAffiliateSession(affiliateId: string) {
   const token = await new SignJWT({ sub: affiliateId }).setProtectedHeader({ alg: "HS256" }).setAudience(AUD).setIssuedAt().setExpirationTime("30d").sign(secret());

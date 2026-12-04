@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
+import { authSecret } from "@/lib/secret";
 import { getSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { backfillUser, connectAccount, googleRedirectUri } from "@/lib/google/calendar";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-const secret = () => new TextEncoder().encode(process.env.AUTH_SECRET || "dev-secret-change-me");
+const secret = () => authSecret();
 
 export async function GET(req: NextRequest) {
   const back = (q: string) => NextResponse.redirect(new URL(`/perfil?google=${q}`, req.url));

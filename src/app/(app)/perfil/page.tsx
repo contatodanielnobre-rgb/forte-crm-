@@ -35,7 +35,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           <Field label="Nome"><input name="name" className="input" defaultValue={u.name} required /></Field>
           <Field label="Telefone"><input name="phone" className="input" defaultValue={u.phone ?? ""} /></Field>
           <Field label="Foto de perfil" className="sm:col-span-2"><input type="file" name="avatar" accept="image/*" className="text-sm" /></Field>
-          <div className="sm:col-span-2 border-t border-line pt-4"><p className="text-sm font-medium mb-3">Alterar senha</p><div className="grid sm:grid-cols-2 gap-4"><Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" /></Field><Field label="Nova senha"><input name="newPassword" type="password" className="input" minLength={6} autoComplete="new-password" /></Field></div></div>
+          <div className="sm:col-span-2 border-t border-line pt-4"><p className="text-sm font-medium mb-3">Alterar senha</p><div className="grid sm:grid-cols-2 gap-4"><Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" /></Field><Field label="Nova senha"><input name="newPassword" type="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" autoComplete="new-password" /></Field></div></div>
           <div className="sm:col-span-2 flex justify-end"><SubmitButton>Salvar</SubmitButton></div>
         </ActionForm>
       </div>

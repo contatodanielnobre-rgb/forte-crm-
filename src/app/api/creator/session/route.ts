@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/permissions";
+import { authSecretString } from "@/lib/secret";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export const dynamic = "force-dynamic";
  * Supabase Auth, e não há link mágico (o Supabase limita a 1 por minuto por usuário).
  */
 const mirrorPassword = (email: string) =>
-  createHmac("sha256", process.env.AUTH_SECRET || "dev-secret-change-me").update("creator:" + email).digest("base64url");
+  createHmac("sha256", authSecretString()).update("creator:" + email).digest("base64url");
 
 export async function GET() {
   const user = await getSession();

@@ -2,6 +2,7 @@ import "server-only";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { and, eq, gte, inArray } from "drizzle-orm";
 import { db, t } from "@/db";
+import { authSecretString } from "@/lib/secret";
 
 /**
  * Google Agenda — sincronização de mão única (CRM → Google).
@@ -20,7 +21,7 @@ export const googleRedirectUri = (origin: string) => `${process.env.APP_URL?.rep
 export const googleConfigured = () => Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
 // ───────── criptografia dos tokens (AES-256-GCM com chave derivada do AUTH_SECRET) ─────────
-const key = () => createHash("sha256").update(`google-tokens:${process.env.AUTH_SECRET || "dev-secret-change-me"}`).digest();
+const key = () => createHash("sha256").update(`google-tokens:${authSecretString()}`).digest();
 export function seal(plain: string) {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", key(), iv);

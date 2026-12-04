@@ -6,6 +6,8 @@ import { revalidatePath } from "next/cache";
 import { db, t } from "@/db";
 import { run } from "@/lib/affiliates/result";
 import { hashPassword, verifyPassword } from "@/lib/auth";
+import { assertStrongPassword, passwordError } from "@/lib/password";
+import { LOCK_MESSAGE, clearLoginFailures, loginBlocked, registerLoginFailure } from "@/lib/login-guard";
 import { optStr } from "@/lib/zod";
 import { num } from "@/lib/format";
 import { notifyManagers } from "@/lib/notify";
@@ -20,8 +22,13 @@ export async function affiliateLogin(_: FormState, fd: FormData): Promise<FormSt
   const p = z.object({ email: z.email("E-mail inválido"), password: z.string().min(1, "Informe a senha") }).safeParse(obj(fd));
   const values = { email: String(fd.get("email") ?? "") };
   if (!p.success) return { error: p.error.issues[0].message, values };
+  if (await loginBlocked("affiliate", p.data.email)) return { error: LOCK_MESSAGE, values };
   const [a] = await db.select().from(t.affiliates).where(eq(t.affiliates.email, p.data.email.toLowerCase().trim()));
-  if (!a || !(await verifyPassword(p.data.password, a.passwordHash))) return { error: "E-mail ou senha incorretos.", values };
+  if (!a || !(await verifyPassword(p.data.password, a.passwordHash))) {
+    await registerLoginFailure("affiliate", p.data.email);
+    return { error: "E-mail ou senha incorretos.", values };
+  }
+  await clearLoginFailures("affiliate", p.data.email);
   if (a.status === "PENDENTE") return { error: "Seu cadastro ainda está em análise pela Forte. Avisaremos quando for aprovado.", values };
   if (a.status !== "ATIVO") return { error: "Seu acesso está bloqueado. Fale com a Forte Company.", values };
   await db.update(t.affiliates).set({ lastLoginAt: new Date() }).where(eq(t.affiliates.id, a.id));
@@ -32,7 +39,7 @@ export async function affiliateLogin(_: FormState, fd: FormData): Promise<FormSt
 export async function affiliateSignup(_: FormState, fd: FormData): Promise<FormState> {
   const settings = await getAffiliateSettings();
   if (!settings.selfSignup) return { error: "O cadastro está fechado no momento. Fale com a Forte Company." };
-  const p = z.object({ name: z.string().trim().min(3, "Informe seu nome completo"), email: z.email("E-mail inválido"), phone: z.string().trim().min(10, "Informe seu WhatsApp com DDD"), document: optStr, password: z.string().min(6, "A senha precisa ter no mínimo 6 caracteres") }).safeParse(obj(fd));
+  const p = z.object({ name: z.string().trim().min(3, "Informe seu nome completo"), email: z.email("E-mail inválido"), phone: z.string().trim().min(10, "Informe seu WhatsApp com DDD"), document: optStr, password: z.string().refine((v) => !passwordError(v), passwordError("") ?? "") }).safeParse(obj(fd));
   const { password: _pw, ...values } = obj(fd); void _pw; // devolve o que foi digitado (menos a senha) para não apagar o formulário
   if (!p.success) return { error: p.error.issues[0].message, values };
   const email = p.data.email.toLowerCase().trim();
@@ -85,7 +92,7 @@ async function _updateMyProfile(fd: FormData) {
   if (!p.success) throw new Error(p.error.issues[0].message);
   const set: Partial<typeof t.affiliates.$inferInsert> = { name: p.data.name, phone: p.data.phone, document: p.data.document };
   if (p.data.newPassword) {
-    if (p.data.newPassword.length < 6) throw new Error("A nova senha precisa ter no mínimo 6 caracteres.");
+    assertStrongPassword(p.data.newPassword);
     const [full] = await db.select({ h: t.affiliates.passwordHash }).from(t.affiliates).where(eq(t.affiliates.id, a.id));
     if (!p.data.currentPassword || !(await verifyPassword(p.data.currentPassword, full.h))) throw new Error("A senha atual está incorreta.");
     set.passwordHash = await hashPassword(p.data.newPassword);

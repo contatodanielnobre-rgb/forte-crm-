@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SignJWT, jwtVerify } from "jose";
+import { authSecret } from "@/lib/secret";
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
@@ -9,7 +10,7 @@ import { can, type Permission } from "./permissions";
 import type { Role } from "@/db/schema";
 
 const COOKIE = "forte_session";
-const secret = () => new TextEncoder().encode(process.env.AUTH_SECRET || "dev-secret-change-me");
+const secret = () => authSecret();
 
 export type SessionUser = { id: string; name: string; email: string; role: Role; avatarUrl: string | null; theme: string };
 
@@ -24,6 +25,7 @@ export async function getSession(): Promise<SessionUser | null> {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secret());
+    if (payload.aud || payload.p) return null; // token do portal do afiliado ou do OAuth do Google não vale como sessão da equipe
     const id = String(payload.sub);
     const [u] = await db.select({ id: t.users.id, name: t.users.name, email: t.users.email, role: t.users.role, avatarUrl: t.users.avatarUrl, theme: t.users.theme, active: t.users.active }).from(t.users).where(eq(t.users.id, id));
     if (!u || !u.active) return null;
