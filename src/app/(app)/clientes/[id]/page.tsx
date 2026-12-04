@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, Pencil, MessageCircle, Mail, Phone, CalendarPlus, Trash2 } from "lucide-react";
+import { ArrowLeft, Pencil, MessageCircle, Mail, Phone, CalendarPlus, Trash2, Globe } from "lucide-react";
 import { Badge, Avatar, Field, SubmitButton } from "@/components/ui";
 import { ModalButton, CloseOnDone } from "@/components/modal-button";
 import { ActionButton } from "@/components/action-form";
@@ -19,6 +19,8 @@ import { TabTasks } from "./tab-tasks";
 import { TabReports } from "./tab-reports";
 import { TabHistory } from "./tab-history";
 import { TabApprovals } from "./tab-approvals";
+import { PortalBox } from "./portal-box";
+import { portalPath } from "@/lib/portal";
 
 export const dynamic = "force-dynamic";
 const TABS = [["visao", "Visão geral"], ["contrato", "Contrato"], ["financeiro", "Financeiro"], ["formulario", "Formulário"], ["onboarding", "Onboarding"], ["reunioes", "Reuniões"], ["tarefas", "Tarefas"], ["relatorios", "Relatórios"], ["aprovacoes", "Aprovações"], ["historico", "Histórico"]] as const;
@@ -52,6 +54,9 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {canManage && <ModalButton label="Portal do cliente" title="Portal do cliente" className="btn-secondary btn-sm" icon={<Globe size={14} />}>
+            <PortalBox clientId={c.id} initialPath={c.portalToken ? portalPath(c.portalToken) : null} clientName={c.name} whatsapp={c.whatsapp} />
+          </ModalButton>}
           <ModalButton label="Agendar" title="Novo compromisso" className="btn-secondary btn-sm" icon={<CalendarPlus size={14} />}>
             <CloseOnDone action={createClientAppointment.bind(null, c.id)} success="Compromisso criado." className="grid sm:grid-cols-2 gap-3">
               <Field label="Título" className="sm:col-span-2"><input name="title" className="input" defaultValue={`Reunião — ${c.name}`} required /></Field>
