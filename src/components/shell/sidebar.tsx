@@ -2,7 +2,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Wand2, CheckCheck, Handshake, ClipboardList } from "lucide-react";
+import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Wand2, CheckCheck, Handshake, ClipboardList, Crosshair } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/db/schema";
 import { can, type Permission } from "@/lib/permissions";
@@ -13,6 +13,7 @@ export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; p
   { href: "/forte-chat", label: "FORTE CHAT", icon: MessageCircle, perm: "chat.view" },
   { href: "/forte-chat/tarefas", label: "Minhas Tarefas", icon: ListChecks, perm: "chat.view" },
   { href: "/tarefas", label: "Organizador de Tarefas", icon: ClipboardList, perm: "tasks.view" },
+  { href: "/prospeccao", label: "Prospecção", icon: Crosshair, perm: "prospeccao.view" },
   { href: "/pipeline", label: "Pipeline de Vendas", icon: KanbanSquare, perm: "pipeline.view" },
   { href: "/clientes", label: "Clientes", icon: Users, perm: "clients.view" },
   { href: "/financeiro", label: "Financeiro", icon: Wallet, perm: "finance.view" },

@@ -25,6 +25,8 @@ export const aiPlanStatusEnum = pgEnum("ai_plan_status", ["RASCUNHO", "APROVADO"
 export const aiItemStatusEnum = pgEnum("ai_item_status", ["PENDENTE", "APROVADO", "REJEITADO", "CONCLUIDO"]);
 export const aiFindingStatusEnum = pgEnum("ai_finding_status", ["ABERTO", "RESOLVIDO", "IGNORADO"]);
 export const aiSeverityEnum = pgEnum("ai_severity", ["CRITICO", "ALTO", "MEDIO", "BAIXO"]);
+export const prospectStatusEnum = pgEnum("prospect_status", ["ENCONTRADA", "ABORDADA", "INTERESSADA", "CONVERTIDA"]);
+
 
 export type Role = (typeof roleEnum.enumValues)[number];
 export type JourneyKey = (typeof journeyKeyEnum.enumValues)[number];
@@ -964,5 +966,27 @@ export const affiliateWithdrawals = pgTable("affiliate_withdrawals", {
   processedAt: timestamp("processed_at", { withTimezone: true }),
   processedBy: text("processed_by").references(() => users.id, { onDelete: "set null" }),
 }, (t) => [index("affiliate_withdrawals_affiliate_idx").on(t.affiliateId, t.requestedAt)]);
+
+// ───────────── Prospecção ─────────────
+export const prospects = pgTable("prospects", {
+  id: id(),
+  name: text("name").notNull(),
+  segment: text("segment").notNull().default("geral"),
+  city: text("city"),
+  phone: text("phone"),
+  hasWebsite: boolean("has_website").notNull().default(false),
+  status: prospectStatusEnum("status").notNull().default("ENCONTRADA"),
+  notes: text("notes"),
+  convertedLeadId: text("converted_lead_id").references(() => leads.id, { onDelete: "set null" }),
+  ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("prospects_status_idx").on(t.status), index("prospects_owner_idx").on(t.ownerId)]);
+
+export const prospectsRelations = relations(prospects, ({ one }) => ({
+  convertedLead: one(leads, { fields: [prospects.convertedLeadId], references: [leads.id] }),
+  owner: one(users, { fields: [prospects.ownerId], references: [users.id] }),
+}));
+
 
 export { sql };
