@@ -13,3 +13,12 @@ export async function markNotificationsRead() {
   const s = await getSession();
   if (s) await markAllRead(s.id);
 }
+
+/** Salva as preferências de "Personalizar" do usuário logado (vale só para ele). */
+export async function saveUiPrefsAction(raw: unknown) {
+  const s = await getSession();
+  if (!s) return;
+  const { normalizePrefs } = await import("@/lib/ui-prefs");
+  const value = normalizePrefs(raw);
+  await db.insert(t.settings).values({ key: `ui:${s.id}`, value }).onConflictDoUpdate({ target: t.settings.key, set: { value } });
+}

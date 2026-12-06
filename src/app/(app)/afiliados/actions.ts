@@ -42,6 +42,18 @@ async function _updateAffiliate(id: string, fd: FormData) {
   reval(id);
 }
 
+export async function updateAffiliateBank(id: string, fd: FormData) { return run(() => _updateAffiliateBank(id, fd)); }
+async function _updateAffiliateBank(id: string, fd: FormData) {
+  const user = await requirePermission("affiliates.view");
+  const p = z.object({ bankName: optStr, bankAgency: optStr, bankAccount: optStr, pixKey: optStr, holderName: optStr, holderDocument: optStr }).safeParse(obj(fd));
+  if (!p.success) throw new Error(p.error.issues[0].message);
+  if (!p.data.pixKey && !(p.data.bankName && p.data.bankAccount)) throw new Error("Informe uma chave Pix ou banco e conta.");
+  if (!p.data.holderName) throw new Error("Informe o nome do titular da conta.");
+  await db.update(t.affiliates).set(p.data).where(eq(t.affiliates.id, id));
+  await audit(user.id, "update", "affiliate", id, "Dados bancários do afiliado atualizados");
+  reval(id);
+}
+
 export async function setAffiliateStatus(id: string, status: "ATIVO" | "BLOQUEADO") { return run(() => _setAffiliateStatus(id, status)); }
 async function _setAffiliateStatus(id: string, status: "ATIVO" | "BLOQUEADO") {
   const user = await requirePermission("affiliates.view");

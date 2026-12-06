@@ -21,7 +21,12 @@ const KEY = "billing";
 const DEFAULTS: BillingSettings = { enabled: true, pixKey: "", pixName: "Forte Company", pixCity: "Fortaleza", template: "", templateLang: "pt_BR" };
 
 export async function getBillingSettings(): Promise<BillingSettings> {
-  return { ...DEFAULTS, ...(await getSetting<Partial<BillingSettings>>(KEY, {})) };
+  const s = { ...DEFAULTS, ...(await getSetting<Partial<BillingSettings>>(KEY, {})) };
+  if (!s.pixKey) { // usa a chave Pix cadastrada em Configurações → Senha e dados bancários
+    const bank = await getSetting<{ pixKey?: string | null; holderName?: string | null }>("bank", {});
+    if (bank.pixKey) return { ...s, pixKey: bank.pixKey, pixName: s.pixName === DEFAULTS.pixName && bank.holderName ? bank.holderName.slice(0, 25) : s.pixName };
+  }
+  return s;
 }
 export async function saveBillingSettings(patch: Partial<BillingSettings>) {
   await setSetting(KEY, { ...(await getBillingSettings()), ...patch });
