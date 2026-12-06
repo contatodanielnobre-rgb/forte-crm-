@@ -12,7 +12,7 @@ const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull(
 // ───────────── Enums ─────────────
 export const roleEnum = pgEnum("role", ["ADMIN", "GESTOR", "COMERCIAL", "OPERACIONAL"]);
 export const clientStatusEnum = pgEnum("client_status", ["ONBOARDING", "ATIVO", "PAUSADO", "ENCERRADO"]);
-export const journeyKeyEnum = pgEnum("journey_key", ["GRUPO_CRIADO", "CONTRATO", "FORMULARIO", "ONBOARDING", "REUNIOES_SEMANAIS", "RELATORIOS"]);
+export const journeyKeyEnum = pgEnum("journey_key", ["GRUPO_CRIADO", "CONTRATO", "FORMULARIO", "ONBOARDING", "REUNIOES_SEMANAIS", "RELATORIOS", "BOAS_VINDAS", "BRIEFING", "IMPLEMENTACAO"]);
 export const stepStatusEnum = pgEnum("step_status", ["PENDENTE", "EM_ANDAMENTO", "CONCLUIDO"]);
 export const contractStatusEnum = pgEnum("contract_status", ["PENDENTE", "ENVIADO", "ASSINADO", "CANCELADO"]);
 export const installmentStatusEnum = pgEnum("installment_status", ["PENDENTE", "PAGO", "PARCIAL", "ATRASADO", "CANCELADO"]);
@@ -961,6 +961,8 @@ export const affiliateWithdrawals = pgTable("affiliate_withdrawals", {
   status: text("status").notNull().default("PENDENTE"),
   bank: jsonb("bank").$type<Record<string, string | null>>(), // cópia dos dados bancários no momento do pedido
   receiptUrl: text("receipt_url"),
+  invoiceUrl: text("invoice_url"), // nota fiscal emitida pelo afiliado (obrigatória no pedido de saque)
+  invoiceName: text("invoice_name"),
   notes: text("notes"),
   requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
   processedAt: timestamp("processed_at", { withTimezone: true }),

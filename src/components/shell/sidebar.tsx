@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Wand2, CheckCheck, Handshake, ClipboardList, Crosshair } from "lucide-react";
+import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Wand2, CheckCheck, Handshake, ClipboardList, Crosshair, Paintbrush, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { BrandLogo } from "@/components/brand-logo";
+import { useUiPrefs } from "./ui-prefs-provider";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/db/schema";
 import { can, type Permission } from "@/lib/permissions";
@@ -30,31 +31,47 @@ export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; p
   { href: "/configuracoes", label: "Configurações", icon: Settings, perm: "settings.manage" },
 ];
 
-export function Sidebar({ role, open, onClose, companyName }: { role: Role; open: boolean; onClose: () => void; companyName: string }) {
+export function Sidebar({ role, open, onClose }: { role: Role; open: boolean; onClose: () => void; companyName?: string }) {
   const path = usePathname();
+  const { prefs, patch, openCustomize } = useUiPrefs();
+  const col = prefs.collapsed; // recolhido só no desktop; no celular o menu abre inteiro
+  const iconBtn = "grid place-items-center w-7 h-8 rounded-lg text-white/55 hover:text-white hover:bg-white/10 transition";
   return (
     <>
       <div className={cn("fixed inset-0 z-40 bg-black/50 lg:hidden transition", open ? "opacity-100" : "opacity-0 pointer-events-none")} onClick={onClose} />
-      <aside className={cn("fixed z-40 inset-y-0 left-0 w-[260px] bg-[#0a0a0c] text-white flex flex-col border-r border-white/5 transition-transform lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
-        <div className="h-16 flex items-center justify-between px-5 border-b border-white/5">
-          <Link href="/dashboard" className="flex items-center gap-3">
-            <Image src="/brand/logo-mark.png" alt="" width={34} height={34} />
-            <div className="leading-tight"><p className="font-semibold tracking-tight">FORTE <span className="text-brand">CRM</span></p><p className="text-[10px] text-white/40 uppercase tracking-widest">{companyName}</p></div>
-          </Link>
-          <button onClick={onClose} className="lg:hidden text-white/60 hover:text-white"><X size={18} /></button>
+      <aside className={cn("fixed z-40 inset-y-0 left-0 w-[260px] bg-[#0a0a0c] text-white flex flex-col border-r border-white/5 transition-[transform,width] duration-200 lg:translate-x-0", col && "lg:w-[76px]", open ? "translate-x-0" : "-translate-x-full")}>
+        <div className={cn("border-b border-white/5 pl-4 pr-2", col ? "lg:px-2 lg:py-3 lg:flex lg:flex-col lg:items-center lg:gap-2" : "")}>
+          <div className={cn("h-16 flex items-center justify-between gap-2", col && "lg:h-auto lg:justify-center")}>
+            <Link href="/dashboard" className="flex items-center min-w-0" title="Forte Company">
+              <BrandLogo size={22} textClassName="tracking-[0.07em]" className={cn(col && "lg:hidden")} />
+              <BrandLogo size={30} iconOnly className={cn("hidden", col && "lg:inline-flex")} />
+            </Link>
+            <div className={cn("flex items-center gap-0.5 shrink-0", col && "lg:hidden")}>
+              <button onClick={() => openCustomize("aparencia")} className={iconBtn} title="Personalizar" aria-label="Personalizar"><Paintbrush size={16} /></button>
+              <button onClick={() => patch({ collapsed: true })} className={cn(iconBtn, "hidden lg:grid")} title="Recolher menu" aria-label="Recolher menu"><PanelLeftClose size={17} /></button>
+              <button onClick={onClose} className={cn(iconBtn, "lg:hidden")} aria-label="Fechar menu"><X size={17} /></button>
+            </div>
+          </div>
+          {col && (
+            <div className="hidden lg:flex flex-col items-center gap-1">
+              <button onClick={() => openCustomize("aparencia")} className={iconBtn} title="Personalizar" aria-label="Personalizar"><Paintbrush size={16} /></button>
+              <button onClick={() => patch({ collapsed: false })} className={iconBtn} title="Expandir menu" aria-label="Expandir menu"><PanelLeftOpen size={17} /></button>
+            </div>
+          )}
         </div>
-        <nav className="flex-1 overflow-y-auto p-3 space-y-0.5">
+        <nav className={cn("flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-0.5", col && "lg:px-2")}>
           {NAV.filter((n) => can(role, n.perm)).map((n) => {
             const active = n.href === "/forte-chat" ? path === n.href || path.startsWith("/forte-chat/configuracoes") : path === n.href || path.startsWith(n.href + "/");
             return (
-              <Link key={n.href} href={n.href} onClick={onClose} className={cn("nav-item", active && "active", n.href === "/sales-cop" && "mt-2 border border-brand/30 bg-gradient-to-r from-brand/10 to-transparent")}>
-                <n.icon size={18} className={n.href === "/sales-cop" ? "text-brand" : n.href === "/forte-chat" ? "text-gold" : undefined} /> <span className={n.href === "/sales-cop" ? "font-semibold tracking-wide text-white" : n.href === "/forte-chat" ? "font-semibold tracking-wide text-white" : undefined}>{n.label}</span>
-                {n.href === "/sales-cop" && <span className="ml-auto text-[9px] font-bold tracking-widest text-brand">AI</span>}
+              <Link key={n.href} href={n.href} onClick={onClose} title={col ? n.label : undefined} className={cn("nav-item", active && "active", n.href === "/sales-cop" && "mt-2 border border-brand/30 bg-gradient-to-r from-brand/10 to-transparent", col && "lg:justify-center lg:px-0")}>
+                <n.icon size={18} className={cn("shrink-0", n.href === "/sales-cop" ? "text-brand" : n.href === "/forte-chat" ? "text-gold" : undefined)} />
+                <span className={cn("truncate", (n.href === "/sales-cop" || n.href === "/forte-chat") && "font-semibold tracking-wide text-white", col && "lg:hidden")}>{n.label}</span>
+                {n.href === "/sales-cop" && <span className={cn("ml-auto text-[9px] font-bold tracking-widest text-brand", col && "lg:hidden")}>AI</span>}
               </Link>
             );
           })}
         </nav>
-        <div className="p-4 text-[11px] text-white/30 border-t border-white/5">Forte Company · Marketing e Vendas</div>
+        <div className={cn("p-4 text-[11px] text-white/30 border-t border-white/5", col && "lg:hidden")}>FORTE CRM · Marketing e Vendas</div>
       </aside>
     </>
   );

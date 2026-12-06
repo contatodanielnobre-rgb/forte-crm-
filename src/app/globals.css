@@ -3,6 +3,9 @@
 @tailwind utilities;
 
 :root {
+  --brand: 217 30 58;
+  --brand-600: 181 23 47;
+  --brand-400: 231 78 107;
   --bg: 245 246 248;
   --surface: 255 255 255;
   --surface-2: 248 249 251;
@@ -66,3 +69,23 @@ body { @apply bg-bg text-fg antialiased; font-feature-settings: "cv02", "cv03", 
 .apv-fall { animation: apv-fall 2.8s cubic-bezier(.3,.2,.6,1) forwards; }
 .apv-scroll { scrollbar-width: none; } .apv-scroll::-webkit-scrollbar { display: none; }
 @media (prefers-reduced-motion: reduce) { .apv-in, .apv-next, .apv-prev, .apv-pop, .apv-shake, .apv-draw { animation-duration: .01ms; animation-delay: 0s; } .apv-fall { display: none; } }
+
+/* Menu lateral recolhido: barras fixas que se alinham ao menu acompanham a nova largura */
+@media (min-width: 1024px) { html[data-sidebar="collapsed"] .lg\:left-\[260px\] { left: 76px; } }
+
+/* Tela de entrada */
+@keyframes fx-grid { from { background-position: 0 0; } to { background-position: 48px 48px; } }
+@keyframes fx-float { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(0, -14px, 0); } }
+@keyframes fx-scan { 0% { transform: translateY(-100%); } 100% { transform: translateY(100vh); } }
+@keyframes fx-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@keyframes fx-spin { to { transform: rotate(360deg); } }
+.fx-grid { background-image: linear-gradient(rgb(255 255 255 / .045) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .045) 1px, transparent 1px); background-size: 48px 48px; animation: fx-grid 6s linear infinite; mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, #000 40%, transparent 100%); }
+.fx-float { animation: fx-float 7s ease-in-out infinite; }
+.fx-scan { animation: fx-scan 7s linear infinite; }
+.fx-pulse { animation: fx-pulse 2.4s ease-in-out infinite; }
+.fx-spin { animation: fx-spin 28s linear infinite; }
+.fx-glass { background: linear-gradient(180deg, rgb(255 255 255 / .06), rgb(255 255 255 / .02)); border: 1px solid rgb(255 255 255 / .09); box-shadow: 0 30px 80px -20px rgb(0 0 0 / .6), inset 0 1px 0 rgb(255 255 255 / .06); backdrop-filter: blur(18px); }
+.fx-input { @apply w-full h-12 pl-11 pr-4 rounded-xl text-sm text-white placeholder:text-white/30 outline-none transition; background: rgb(255 255 255 / .04); border: 1px solid rgb(255 255 255 / .1); }
+.fx-input:focus { border-color: rgb(217 30 58 / .7); box-shadow: 0 0 0 4px rgb(217 30 58 / .15); background: rgb(255 255 255 / .06); }
+.fx-input:-webkit-autofill { -webkit-text-fill-color: #fff; -webkit-box-shadow: 0 0 0 1000px #121216 inset; caret-color: #fff; }
+@media (prefers-reduced-motion: reduce) { .fx-grid, .fx-float, .fx-scan, .fx-pulse, .fx-spin { animation: none; } }

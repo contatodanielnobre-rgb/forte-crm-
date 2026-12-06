@@ -11,7 +11,7 @@ import { fmtDate, fmtDateTime, num } from "@/lib/format";
 import { getPanelData } from "@/lib/affiliates/core";
 import { appOrigin } from "@/lib/affiliates/origin";
 import { AffiliatePanel } from "@/components/affiliates/panel";
-import { removeReferral, setAffiliateStatus, updateAffiliate } from "../actions";
+import { removeReferral, setAffiliateStatus, updateAffiliate, updateAffiliateBank } from "../actions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Afiliado" };
@@ -44,8 +44,8 @@ export default async function AffiliateAdminView({ params }: { params: Promise<{
           </ModalButton>
         </div>
       </div>
-      <p className="text-xs text-muted -mt-2">Você está vendo o painel exatamente como o afiliado vê (somente leitura).</p>
-      <AffiliatePanel data={data} origin={await appOrigin()} mode="admin" />
+      <p className="text-xs text-muted -mt-2">Você está vendo o painel exatamente como o afiliado vê (somente leitura — você pode corrigir os dados bancários).</p>
+      <AffiliatePanel data={data} origin={await appOrigin()} mode="admin" adminBankAction={updateAffiliateBank.bind(null, a.id)} />
       {refs.length > 0 && (
         <div className="card overflow-hidden">
           <p className="p-4 border-b border-line font-medium">Indicações ligadas a este afiliado</p>
