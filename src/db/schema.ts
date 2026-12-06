@@ -12,7 +12,7 @@ const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull(
 // ───────────── Enums ─────────────
 export const roleEnum = pgEnum("role", ["ADMIN", "GESTOR", "COMERCIAL", "OPERACIONAL"]);
 export const clientStatusEnum = pgEnum("client_status", ["ONBOARDING", "ATIVO", "PAUSADO", "ENCERRADO"]);
-export const journeyKeyEnum = pgEnum("journey_key", ["GRUPO_CRIADO", "CONTRATO", "FORMULARIO", "ONBOARDING", "REUNIOES_SEMANAIS", "RELATORIOS"]);
+export const journeyKeyEnum = pgEnum("journey_key", ["GRUPO_CRIADO", "CONTRATO", "FORMULARIO", "ONBOARDING", "REUNIOES_SEMANAIS", "RELATORIOS", "BOAS_VINDAS", "BRIEFING", "IMPLEMENTACAO"]);
 export const stepStatusEnum = pgEnum("step_status", ["PENDENTE", "EM_ANDAMENTO", "CONCLUIDO"]);
 export const contractStatusEnum = pgEnum("contract_status", ["PENDENTE", "ENVIADO", "ASSINADO", "CANCELADO"]);
 export const installmentStatusEnum = pgEnum("installment_status", ["PENDENTE", "PAGO", "PARCIAL", "ATRASADO", "CANCELADO"]);
@@ -25,6 +25,8 @@ export const aiPlanStatusEnum = pgEnum("ai_plan_status", ["RASCUNHO", "APROVADO"
 export const aiItemStatusEnum = pgEnum("ai_item_status", ["PENDENTE", "APROVADO", "REJEITADO", "CONCLUIDO"]);
 export const aiFindingStatusEnum = pgEnum("ai_finding_status", ["ABERTO", "RESOLVIDO", "IGNORADO"]);
 export const aiSeverityEnum = pgEnum("ai_severity", ["CRITICO", "ALTO", "MEDIO", "BAIXO"]);
+export const prospectStatusEnum = pgEnum("prospect_status", ["ENCONTRADA", "ABORDADA", "INTERESSADA", "CONVERTIDA"]);
+
 
 export type Role = (typeof roleEnum.enumValues)[number];
 export type JourneyKey = (typeof journeyKeyEnum.enumValues)[number];
@@ -253,11 +255,14 @@ export const tasks = pgTable("tasks", {
   // SALES COP: tarefas comerciais vinculadas a lead, com prioridade e origem
   leadId: text("lead_id").references(() => leads.id, { onDelete: "set null" }),
   priority: aiPriorityEnum("priority").notNull().default("MEDIA"),
-  source: text("source").notNull().default("manual"), // manual | salescop
+  source: text("source").notNull().default("manual"), // manual | salescop | kanban
   planItemId: text("plan_item_id"),
+  // Organizador de Tarefas (Kanban)
+  category: text("category").notNull().default("geral"),
+  position: integer("position").notNull().default(0),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => [index("tasks_client_idx").on(t.clientId), index("tasks_assignee_idx").on(t.assigneeId), index("tasks_lead_idx").on(t.leadId)]);
+}, (t) => [index("tasks_client_idx").on(t.clientId), index("tasks_assignee_idx").on(t.assigneeId), index("tasks_lead_idx").on(t.leadId), index("tasks_status_idx").on(t.status)]);
 
 // ───────────── Relatórios ao cliente ─────────────
 export const reports = pgTable("reports", {
@@ -956,10 +961,34 @@ export const affiliateWithdrawals = pgTable("affiliate_withdrawals", {
   status: text("status").notNull().default("PENDENTE"),
   bank: jsonb("bank").$type<Record<string, string | null>>(), // cópia dos dados bancários no momento do pedido
   receiptUrl: text("receipt_url"),
+  invoiceUrl: text("invoice_url"), // nota fiscal emitida pelo afiliado (obrigatória no pedido de saque)
+  invoiceName: text("invoice_name"),
   notes: text("notes"),
   requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
   processedAt: timestamp("processed_at", { withTimezone: true }),
   processedBy: text("processed_by").references(() => users.id, { onDelete: "set null" }),
 }, (t) => [index("affiliate_withdrawals_affiliate_idx").on(t.affiliateId, t.requestedAt)]);
+
+// ───────────── Prospecção ─────────────
+export const prospects = pgTable("prospects", {
+  id: id(),
+  name: text("name").notNull(),
+  segment: text("segment").notNull().default("geral"),
+  city: text("city"),
+  phone: text("phone"),
+  hasWebsite: boolean("has_website").notNull().default(false),
+  status: prospectStatusEnum("status").notNull().default("ENCONTRADA"),
+  notes: text("notes"),
+  convertedLeadId: text("converted_lead_id").references(() => leads.id, { onDelete: "set null" }),
+  ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("prospects_status_idx").on(t.status), index("prospects_owner_idx").on(t.ownerId)]);
+
+export const prospectsRelations = relations(prospects, ({ one }) => ({
+  convertedLead: one(leads, { fields: [prospects.convertedLeadId], references: [leads.id] }),
+  owner: one(users, { fields: [prospects.ownerId], references: [users.id] }),
+}));
+
 
 export { sql };

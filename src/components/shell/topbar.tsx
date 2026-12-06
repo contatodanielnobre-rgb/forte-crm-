@@ -10,6 +10,17 @@ import { setThemeAction } from "@/app/(app)/actions";
 import { logoutAction } from "@/app/(auth)/actions";
 import { fmtRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useUiPrefs } from "./ui-prefs-provider";
+
+function Clock() {
+  const { prefs } = useUiPrefs();
+  const [now, setNow] = React.useState<Date | null>(null);
+  React.useEffect(() => { setNow(new Date()); const i = setInterval(() => setNow(new Date()), 15000); return () => clearInterval(i); }, []);
+  if (!now || !prefs.region.showClock) return null;
+  let txt = "";
+  try { txt = new Intl.DateTimeFormat("pt-BR", { timeZone: prefs.region.timeZone, hour: "2-digit", minute: "2-digit", hour12: prefs.region.hour12 }).format(now); } catch { return null; }
+  return <span className="hidden md:inline-flex items-center h-9 px-3 rounded-xl border border-line bg-surface text-xs tabular-nums text-muted" title={prefs.region.timeZone}>{txt}</span>;
+}
 
 type Notif = { id: string; title: string; body: string | null; href: string | null; kind: string; readAt: Date | null; createdAt: Date };
 
@@ -32,6 +43,7 @@ export function Topbar({ user, onMenu, notifications, unread, markRead }: { user
         <Search size={15} /><input name="q" placeholder="Buscar cliente..." className="bg-transparent outline-none flex-1 text-fg placeholder:text-muted/70" />
       </form>
       <div className="flex-1" />
+      <Clock />
       <Link href="/pipeline?novo=1" className="btn-primary btn-sm hidden sm:inline-flex"><Plus size={14} /> Novo lead</Link>
       <button onClick={toggle} className="btn-ghost btn-icon" aria-label="Alternar tema">{mounted && resolvedTheme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button>
       <div className="relative">

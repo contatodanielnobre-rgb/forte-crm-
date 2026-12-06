@@ -96,7 +96,7 @@ export default async function AffiliatesPage() {
           <ul className="divide-y divide-line">
             {pending.map(({ w, name }) => (
               <li key={w.id} className="p-4 flex flex-wrap items-center gap-3 text-sm">
-                <div className="flex-1 min-w-[220px]"><p className="font-medium">{name} · <span className="tabular-nums">{brl(w.amount)}</span></p><p className="text-xs text-muted">Pedido em {fmtDateTime(w.requestedAt)}</p>{bankLine(w.bank).map((l) => <p key={l} className="text-xs">{l}</p>)}</div>
+                <div className="flex-1 min-w-[220px]"><p className="font-medium">{name} · <span className="tabular-nums">{brl(w.amount)}</span></p><p className="text-xs text-muted">Pedido em {fmtDateTime(w.requestedAt)}</p>{bankLine(w.bank).map((l) => <p key={l} className="text-xs">{l}</p>)}{w.invoiceUrl ? <a href={w.invoiceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline">📄 Nota fiscal: {w.invoiceName ?? "abrir"}</a> : <p className="mt-1 text-xs text-amber-600">Sem nota fiscal anexada</p>}</div>
                 {canPay ? (<div className="flex gap-2">
                   <ModalButton label="Recusar" title={`Recusar saque de ${name}`} className="btn-danger btn-sm" size="sm">
                     <AffForm action={rejectWithdrawal.bind(null, w.id)} success="Saque recusado. O valor volta para o saldo do afiliado." className="space-y-3">

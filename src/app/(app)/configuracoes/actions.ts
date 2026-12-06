@@ -1,5 +1,6 @@
 "use server";
 import { assertStrongPassword } from "@/lib/password";
+import { JOURNEY_STEPS, DEFAULT_STEP_DAYS } from "@/lib/services/journey";
 import { z } from "zod";
 import { and, asc, eq, ne, count } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -19,11 +20,31 @@ export async function saveCompany(fd: FormData) {
   await db.insert(t.settings).values({ key: "company", value: { name: o.name || "Forte Company", tagline: o.tagline || "", cnpj: o.cnpj || "", phone: o.phone || "", email: o.email || "", address: o.address || "" } }).onConflictDoUpdate({ target: t.settings.key, set: { value: { name: o.name || "Forte Company", tagline: o.tagline || "", cnpj: o.cnpj || "", phone: o.phone || "", email: o.email || "", address: o.address || "" } } });
   await audit(user.id, "update", "settings", "company", "Dados da empresa atualizados"); reval();
 }
+// ── Senha e dados bancários ──
+export async function changeMyPassword(fd: FormData) {
+  const user = await requireUser();
+  const o = toObj(fd);
+  const cur = o.currentPassword ?? "", next = o.newPassword ?? "", conf = o.confirmPassword ?? "";
+  assertStrongPassword(next);
+  if (next !== conf) throw new Error("As senhas novas não conferem.");
+  const [row] = await db.select({ h: t.users.passwordHash }).from(t.users).where(eq(t.users.id, user.id));
+  if (!row || !(await verifyPassword(cur, row.h))) throw new Error("A senha atual está incorreta.");
+  await db.update(t.users).set({ passwordHash: await hashPassword(next) }).where(eq(t.users.id, user.id));
+  await audit(user.id, "update", "user", user.id, "Senha alterada em Configurações");
+}
+export async function saveBank(fd: FormData) {
+  const user = await requirePermission("settings.manage");
+  const o = toObj(fd);
+  const value = { pixKey: o.pixKey || "", pixType: o.pixType || "", bankName: o.bankName || "", bankAgency: o.bankAgency || "", bankAccount: o.bankAccount || "", accountType: o.accountType || "", holderName: o.holderName || "", holderDocument: o.holderDocument || "" };
+  if (!value.pixKey && !(value.bankName && value.bankAccount)) throw new Error("Informe uma chave Pix ou banco e conta.");
+  await db.insert(t.settings).values({ key: "bank", value }).onConflictDoUpdate({ target: t.settings.key, set: { value } });
+  await audit(user.id, "update", "settings", "bank", "Dados bancários da empresa atualizados"); reval();
+}
 export async function saveGoals(fd: FormData) {
   const user = await requirePermission("goals.manage");
   const o = toObj(fd); const monthly = money.parse(o.monthly);
   await db.insert(t.settings).values({ key: "goals", value: { monthly } }).onConflictDoUpdate({ target: t.settings.key, set: { value: { monthly } } });
-  const journey = { stepDays: { GRUPO_CRIADO: intField(1).parse(o.d_GRUPO_CRIADO), CONTRATO: intField(3).parse(o.d_CONTRATO), FORMULARIO: intField(7).parse(o.d_FORMULARIO), ONBOARDING: intField(10).parse(o.d_ONBOARDING) } };
+  const journey = { stepDays: Object.fromEntries(JOURNEY_STEPS.filter((x) => !x.recurring).map((x) => [x.key, intField(DEFAULT_STEP_DAYS[x.key] ?? 7).parse(o[`d_${x.key}`])])) };
   await db.insert(t.settings).values({ key: "journey", value: journey }).onConflictDoUpdate({ target: t.settings.key, set: { value: journey } });
   for (const [k, v] of Object.entries(o)) if (k.startsWith("goal_")) await db.update(t.users).set({ monthlyGoal: money.parse(v).toFixed(2) }).where(eq(t.users.id, k.slice(5)));
   await audit(user.id, "update", "settings", "goals", `Meta mensal: R$ ${monthly}`); reval();

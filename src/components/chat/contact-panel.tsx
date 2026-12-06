@@ -8,6 +8,7 @@ import { Badge, Tabs } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { cancelScheduledTask, completeScheduledTask, getContactPanel, moveConversationLead, sendScheduledTaskNow } from "@/app/(app)/forte-chat/actions";
 import { TASK_TYPE_OPTS } from "./task-form";
+import { useUiPrefs } from "@/components/shell/ui-prefs-provider";
 
 type Panel = Awaited<ReturnType<typeof getContactPanel>>;
 export const TASK_STATUS: Record<string, { label: string; tone: "gray" | "blue" | "green" | "red" | "amber" | "gold" }> = {
@@ -20,6 +21,7 @@ export function ContactPanel({ conversationId, tab: initialTab, onClose, refresh
   const toast = useToast(); const push = toast.push;
   const [data, setData] = React.useState<Panel | null>(null);
   const [tab, setTab] = React.useState(initialTab ?? "dados");
+  const { prefs } = useUiPrefs(); const pf = new Set<string>(prefs.contact.fields); const pt = new Set<string>(prefs.contact.tabs);
   const [loss, setLoss] = React.useState<string | null>(null);
   const load = React.useCallback(async () => { try { setData(await getContactPanel(conversationId)); } catch (e) { push((e as Error).message, "error"); } }, [conversationId, push]);
   React.useEffect(() => { void load(); }, [load, refreshKey]);
@@ -38,20 +40,20 @@ export function ContactPanel({ conversationId, tab: initialTab, onClose, refresh
       <div className="h-14 flex items-center justify-between px-4 border-b border-line shrink-0"><p className="font-semibold text-sm">Informações do contato</p><button onClick={onClose} className="btn-ghost btn-icon h-8 w-8"><X size={16} /></button></div>
       {!data ? <div className="flex-1 grid place-items-center"><Loader2 className="animate-spin text-muted" /></div> : (
         <div className="flex-1 overflow-y-auto">
-          <div className="px-4 pt-2"><Tabs value={tab} onChange={setTab} tabs={[{ key: "dados", label: "Dados" }, { key: "tarefas", label: "Tarefas", count: data.chatTasks.length + data.nextAppts.length }, { key: "historico", label: "Histórico" }, ...(data.finance ? [{ key: "financeiro", label: "Financeiro" }] : [])]} /></div>
+          <div className="px-4 pt-2"><Tabs value={tab} onChange={setTab} tabs={[{ key: "dados", label: "Dados" }, ...(pt.has("tarefas") || tab === "tarefas" ? [{ key: "tarefas", label: "Tarefas", count: data.chatTasks.length + data.nextAppts.length }] : []), ...(pt.has("historico") || tab === "historico" ? [{ key: "historico", label: "Histórico" }] : []), ...(data.finance && (pt.has("financeiro") || tab === "financeiro") ? [{ key: "financeiro", label: "Financeiro" }] : [])]} /></div>
           {tab === "dados" && (
             <div className="p-4 space-y-4 text-sm">
               {!data.lead && !data.client && <p className="text-muted text-xs">Número ainda não vinculado a um cadastro do CRM.</p>}
               {(data.client || data.lead) && (
                 <div className="space-y-2">
-                  <Row icon={User} label="Nome">{data.client?.name ?? data.lead?.name}</Row>
-                  <Row icon={Building2} label="Empresa">{data.client?.company ?? data.lead?.company ?? "—"}</Row>
-                  <Row icon={Phone} label="Telefone">{data.client?.phone ?? data.lead?.phone ?? `+${data.conv.waId}`}</Row>
-                  <Row icon={Mail} label="E-mail">{data.client?.email ?? data.lead?.email ?? "—"}</Row>
-                  <Row icon={User} label="Responsável">{data.client?.owner?.name ?? data.lead?.owner?.name ?? "—"}</Row>
+                  {pf.has("nome") && <Row icon={User} label="Nome">{data.client?.name ?? data.lead?.name}</Row>}
+                  {pf.has("empresa") && <Row icon={Building2} label="Empresa">{data.client?.company ?? data.lead?.company ?? "—"}</Row>}
+                  {pf.has("telefone") && <Row icon={Phone} label="Telefone">{data.client?.phone ?? data.lead?.phone ?? `+${data.conv.waId}`}</Row>}
+                  {pf.has("email") && <Row icon={Mail} label="E-mail">{data.client?.email ?? data.lead?.email ?? "—"}</Row>}
+                  {pf.has("responsavel") && <Row icon={User} label="Responsável">{data.client?.owner?.name ?? data.lead?.owner?.name ?? "—"}</Row>}
                 </div>
               )}
-              {data.lead && (
+              {data.lead && pf.has("pipeline") && (
                 <div className="card p-3 space-y-2">
                   <div className="flex items-center justify-between"><p className="text-xs font-medium text-muted">Pipeline</p>{data.lead.source && <span className="text-[11px] text-muted">Origem: {data.lead.source}</span>}</div>
                   {data.canMove ? (
@@ -62,12 +64,12 @@ export function ContactPanel({ conversationId, tab: initialTab, onClose, refresh
                   {data.lead.nextActivityAt && <div className="flex justify-between text-xs"><span className="text-muted">Próxima atividade</span><span>{fmtDateTime(data.lead.nextActivityAt)}</span></div>}
                 </div>
               )}
-              {data.client && <div className="card p-3 space-y-1.5"><p className="text-xs font-medium text-muted">Cliente</p><div className="flex justify-between text-xs"><span className="text-muted">Status</span><Badge tone="green">{data.client.status}</Badge></div><div className="flex justify-between text-xs"><span className="text-muted">Contrato</span><span className="font-semibold">{brl(data.client.contractValue)}</span></div>{data.client.service && <div className="flex justify-between text-xs"><span className="text-muted">Serviço</span><span>{data.client.service}</span></div>}</div>}
-              <div className="flex flex-col gap-2">
+              {data.client && pf.has("cliente") && <div className="card p-3 space-y-1.5"><p className="text-xs font-medium text-muted">Cliente</p><div className="flex justify-between text-xs"><span className="text-muted">Status</span><Badge tone="green">{data.client.status}</Badge></div><div className="flex justify-between text-xs"><span className="text-muted">Contrato</span><span className="font-semibold">{brl(data.client.contractValue)}</span></div>{data.client.service && <div className="flex justify-between text-xs"><span className="text-muted">Serviço</span><span>{data.client.service}</span></div>}</div>}
+              {pf.has("atalhos") && <div className="flex flex-col gap-2">
                 {data.client && data.canOpenClient && <Link href={`/clientes/${data.client.id}`} className="btn-secondary btn-sm justify-start"><ExternalLink size={14} /> Abrir ficha do cliente</Link>}
                 {data.lead && data.canOpenLead && <Link href={`/pipeline?lead=${data.lead.id}`} className="btn-secondary btn-sm justify-start"><ExternalLink size={14} /> Abrir lead no pipeline</Link>}
-              </div>
-              {data.meetings.length > 0 && <div><p className="text-xs font-medium text-muted mb-2 flex items-center gap-1.5"><Video size={13} /> Últimas reuniões</p><ul className="space-y-1.5">{data.meetings.map((m: { id: string; title: string; startAt: string; status: string; type: { color: string } | null }) => <li key={m.id} className="flex items-center gap-2 text-xs"><span className="w-1.5 h-1.5 rounded-full" style={{ background: m.type?.color ?? "#999" }} /><span className="flex-1 truncate">{m.title}</span><span className="text-muted">{fmtDate(m.startAt)}</span></li>)}</ul></div>}
+              </div>}
+              {pf.has("reunioes") && data.meetings.length > 0 && <div><p className="text-xs font-medium text-muted mb-2 flex items-center gap-1.5"><Video size={13} /> Últimas reuniões</p><ul className="space-y-1.5">{data.meetings.map((m: { id: string; title: string; startAt: string; status: string; type: { color: string } | null }) => <li key={m.id} className="flex items-center gap-2 text-xs"><span className="w-1.5 h-1.5 rounded-full" style={{ background: m.type?.color ?? "#999" }} /><span className="flex-1 truncate">{m.title}</span><span className="text-muted">{fmtDate(m.startAt)}</span></li>)}</ul></div>}
             </div>
           )}
           {tab === "tarefas" && (

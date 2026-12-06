@@ -13,6 +13,7 @@ import { num } from "@/lib/format";
 import { notifyManagers } from "@/lib/notify";
 import { createAffiliateSession, destroyAffiliateSession, requireAffiliate } from "@/lib/affiliates/session";
 import { getAffiliateSettings } from "@/lib/affiliates/settings";
+import { saveFile } from "@/lib/storage";
 import { maxPercentOf, newLinkCode, requestWithdrawal } from "@/lib/affiliates/core";
 
 export type FormState = { error?: string; ok?: string; values?: Record<string, string> } | undefined;
@@ -101,10 +102,26 @@ async function _updateMyProfile(fd: FormData) {
   revalidatePath("/afiliado");
 }
 
+export async function updateMyPassword(fd: FormData) { return run(() => _updateMyPassword(fd)); }
+async function _updateMyPassword(fd: FormData) {
+  const a = await requireAffiliate();
+  const cur = String(fd.get("currentPassword") ?? ""), next = String(fd.get("newPassword") ?? ""), conf = String(fd.get("confirmPassword") ?? "");
+  assertStrongPassword(next);
+  if (next !== conf) throw new Error("As senhas novas não conferem.");
+  const [full] = await db.select({ h: t.affiliates.passwordHash }).from(t.affiliates).where(eq(t.affiliates.id, a.id));
+  if (!(await verifyPassword(cur, full.h))) throw new Error("A senha atual está incorreta.");
+  await db.update(t.affiliates).set({ passwordHash: await hashPassword(next) }).where(eq(t.affiliates.id, a.id));
+}
+
 export async function requestMyWithdrawal(fd: FormData) { return run(() => _requestMyWithdrawal(fd)); }
 async function _requestMyWithdrawal(fd: FormData) {
   const a = await requireAffiliate();
-  const { withdrawal } = await requestWithdrawal(a.id, num(fd.get("amount")));
+  const nf = fd.get("invoice");
+  if (!(nf instanceof File) || nf.size === 0) throw new Error("Anexe a nota fiscal do valor do saque para podermos declarar os impostos.");
+  if (nf.size > 10 * 1024 * 1024) throw new Error("A nota fiscal pode ter no máximo 10 MB.");
+  if (!/^(application\/pdf|image\/|application\/xml|text\/xml)/.test(nf.type || "") && !/\.(pdf|xml|png|jpe?g|webp)$/i.test(nf.name)) throw new Error("Envie a nota fiscal em PDF, XML ou imagem.");
+  const saved = await saveFile(nf, "afiliados/notas-fiscais");
+  const { withdrawal } = await requestWithdrawal(a.id, num(fd.get("amount")), { url: saved.url, name: saved.name });
   await notifyManagers("Pedido de saque de afiliado", `${a.name} pediu um saque de R$ ${Number(withdrawal.amount).toFixed(2).replace(".", ",")}.`, "/afiliados", "warning");
   revalidatePath("/afiliado");
 }

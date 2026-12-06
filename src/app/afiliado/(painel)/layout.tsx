@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { BrandLogo } from "@/components/brand-logo";
 import { LogOut } from "lucide-react";
 import { ToastProvider } from "@/components/toast";
 import { requireAffiliate } from "@/lib/affiliates/session";
@@ -14,8 +14,8 @@ export default async function AffiliateLayout({ children }: { children: React.Re
       <header className="h-16 bg-[#0a0a0c] text-white border-b border-white/5 sticky top-0 z-30">
         <div className="max-w-[1500px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Image src="/brand/logo-mark.png" alt="" width={32} height={32} />
-            <div className="leading-tight"><p className="font-semibold tracking-tight">FORTE <span className="text-brand">PARCEIROS</span></p><p className="text-[10px] text-white/40 uppercase tracking-widest">Programa de afiliados</p></div>
+            <BrandLogo size={26} />
+            <span className="hidden sm:inline text-[10px] text-white/40 uppercase tracking-widest border-l border-white/10 pl-3">Parceiros</span>
           </div>
           <div className="flex items-center gap-3">
             <span className="hidden sm:block text-sm text-white/70">{a.name}</span>

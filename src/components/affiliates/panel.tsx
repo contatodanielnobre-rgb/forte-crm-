@@ -1,16 +1,17 @@
 "use client";
 import * as React from "react";
-import { Users, BadgeDollarSign, ArrowUpRight, Clock, Wallet, CalendarClock, Copy, RefreshCw, Link2, Info, Eye, EyeOff, Pencil, CalendarDays, Receipt, UserCog } from "lucide-react";
+import { Users, BadgeDollarSign, ArrowUpRight, Clock, Wallet, CalendarClock, Copy, RefreshCw, Link2, Info, Eye, EyeOff, Pencil, CalendarDays, Receipt, UserCog, FileText, Settings, KeyRound, Landmark } from "lucide-react";
 import { Badge, Empty, Field, Modal, SubmitButton } from "@/components/ui";
 import { ActionForm, ActionButton } from "@/components/action-form";
 import { useToast } from "@/components/toast";
 import { brl, fmtDate, fmtDateTime, toInputDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { PanelData } from "@/lib/affiliates/core";
+import type { ActionResult } from "@/lib/affiliates/result";
 import { unwrap } from "@/lib/affiliates/result";
 import * as A from "@/app/afiliado/actions";
 
-const createMyLink = unwrap(A.createMyLink), toggleMyLink = unwrap(A.toggleMyLink), updateMyBank = unwrap(A.updateMyBank), updateMyProfile = unwrap(A.updateMyProfile), requestMyWithdrawal = unwrap(A.requestMyWithdrawal);
+const createMyLink = unwrap(A.createMyLink), toggleMyLink = unwrap(A.toggleMyLink), updateMyBank = unwrap(A.updateMyBank), updateMyProfile = unwrap(A.updateMyProfile), requestMyWithdrawal = unwrap(A.requestMyWithdrawal), updateMyPassword = unwrap(A.updateMyPassword);
 
 type Mode = "affiliate" | "admin";
 const WD_STATUS: Record<string, { label: string; tone: "amber" | "green" | "red" }> = { PENDENTE: { label: "Pendente", tone: "amber" }, PAGO: { label: "Pago", tone: "green" }, RECUSADO: { label: "Recusado", tone: "red" } };
@@ -78,7 +79,7 @@ function usePaged<T>(rows: T[]) {
 const mask = (v: string | null | undefined, show: boolean) => (v ? (show ? v : "•".repeat(Math.min(14, Math.max(4, v.length)))) : "—");
 const bankLine = (b: Record<string, string | null> | null) => b ? (b.pixKey ? `Pix: ${b.pixKey}` : [b.bankName, b.bankAgency, b.bankAccount].filter(Boolean).join(" · ")) : "—";
 
-export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: PanelData; origin: string; mode?: Mode }) {
+export function AffiliatePanel({ data, origin, mode = "affiliate", adminBankAction }: { data: PanelData; origin: string; mode?: Mode; adminBankAction?: (fd: FormData) => Promise<ActionResult> }) {
   const { affiliate: a, balance: b, settings, links, statement, future, withdrawals, maxPercent } = data;
   const isAff = mode === "affiliate";
   const copy = useCopy();
@@ -95,7 +96,8 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
   const [wr, setWr] = React.useState({ from: "", to: "" });
   const [sr, setSr] = React.useState({ from: "", to: "" });
   const [showBank, setShowBank] = React.useState(false);
-  const [open, setOpen] = React.useState<null | "sacar" | "links" | "banco" | "perfil">(null);
+  const [open, setOpen] = React.useState<null | "sacar" | "links" | "banco" | "perfil" | "config">(null);
+  const saveBank = isAff ? updateMyBank : adminBankAction ? unwrap(adminBankAction) : null;
   const close = React.useCallback(() => setOpen(null), []);
 
   const fut = future.filter((f) => inRange(f.releaseAt, fr.from, fr.to));
@@ -112,7 +114,10 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">Painel do afiliado</h1>
           <p className="text-sm text-muted mt-0.5">{isAff ? `Olá, ${a.name.split(" ")[0]}! Acompanhe suas indicações, comissões e saques.` : `${a.name} · ${a.email}`}</p>
         </div>
-        {current && <button className="btn-primary" onClick={() => copy(currentUrl)}><Copy size={16} /> {isAff ? "Copiar meu link de indicação" : "Copiar link atual"}</button>}
+        <div className="flex flex-wrap gap-2">
+          {isAff && <button className="btn-secondary" onClick={() => setOpen("config")}><Settings size={16} /> Configurações</button>}
+          {current && <button className="btn-primary" onClick={() => copy(currentUrl)}><Copy size={16} /> {isAff ? "Copiar meu link de indicação" : "Copiar link atual"}</button>}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
@@ -154,13 +159,14 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
               <DateRange from={wr.from} to={wr.to} onChange={(from, to) => setWr({ from, to })} />
             </div>
             {wds.length === 0 ? <Empty icon={Receipt} title="Nenhum saque ainda" hint={isAff ? "Quando houver saldo disponível, clique em Sacar." : undefined} /> : (<>
-              <div className="overflow-x-auto"><table className="table"><thead><tr><th>Data</th><th>Valor</th><th>Status</th><th>Conta bancária</th><th className="text-right">Comprovante</th></tr></thead><tbody>
+              <div className="overflow-x-auto"><table className="table"><thead><tr><th>Data</th><th>Valor</th><th>Status</th><th>Conta bancária</th><th>Nota fiscal</th><th className="text-right">Comprovante</th></tr></thead><tbody>
                 {wPaged.slice.map((w) => (
                   <tr key={w.id}>
                     <td className="whitespace-nowrap">{fmtDateTime(w.requestedAt)}</td>
                     <td className="tabular-nums font-medium">{brl(w.amount)}</td>
                     <td><Badge tone={WD_STATUS[w.status]?.tone ?? "gray"}>{WD_STATUS[w.status]?.label ?? w.status}</Badge>{w.status === "RECUSADO" && w.notes && <p className="text-[11px] text-muted mt-1 max-w-[220px]">{w.notes}</p>}</td>
                     <td className="text-xs text-muted max-w-[220px] truncate">{bankLine(w.bank)}</td>
+                    <td>{w.invoiceUrl ? <a href={w.invoiceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-brand hover:underline max-w-[160px] truncate" title={w.invoiceName ?? "Nota fiscal"}><FileText size={13} /> {w.invoiceName ?? "Ver NF"}</a> : <span className="text-muted text-xs">—</span>}</td>
                     <td className="text-right">{w.receiptUrl ? <a href={w.receiptUrl} target="_blank" rel="noreferrer" className="btn-ghost btn-sm" title="Ver comprovante"><Eye size={15} /></a> : <span className="text-muted">—</span>}</td>
                   </tr>
                 ))}
@@ -232,10 +238,10 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
               <p className="font-medium">Dados bancários</p>
               <div className="flex gap-1">
                 <button className="btn-ghost btn-icon" onClick={() => setShowBank((s) => !s)} title={showBank ? "Esconder" : "Mostrar"}>{showBank ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-                {isAff && <button className="btn-ghost btn-icon" onClick={() => setOpen("banco")} title="Editar"><Pencil size={15} /></button>}
+                {saveBank && <button className="btn-ghost btn-icon" onClick={() => setOpen("banco")} title="Editar"><Pencil size={15} /></button>}
               </div>
             </div>
-            {!hasBank ? <p className="text-sm text-muted">{isAff ? "Cadastre seus dados para poder sacar." : "Não cadastrados."} {isAff && <button className="text-brand font-medium" onClick={() => setOpen("banco")}>Cadastrar agora</button>}</p> : (
+            {!hasBank ? <p className="text-sm text-muted">{isAff ? "Cadastre seus dados para receber a comissão." : "Não cadastrados."} {saveBank && <button className="text-brand font-medium" onClick={() => setOpen("banco")}>Cadastrar agora</button>}</p> : (
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
                 <div className="col-span-2"><dt className="text-xs text-muted">Chave Pix</dt><dd className="font-medium break-all">{mask(a.pixKey, showBank)}</dd></div>
                 <div className="col-span-2"><dt className="text-xs text-muted">Banco</dt><dd className="font-medium">{mask(a.bankName, showBank)}</dd></div>
@@ -252,7 +258,7 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
             <p>1. Compartilhe seu link. Quem preencher vira uma oportunidade na Forte com o seu nome.</p>
             <p>2. Quando a pessoa fecha contrato e faz o primeiro pagamento, você ganha a sua % sobre o valor do contrato, uma única vez.</p>
             <p>3. A comissão fica {settings.releaseDays} dias &quot;a liberar&quot; e depois vai para o saldo disponível.</p>
-            <p>4. Peça o saque (mínimo {brl(settings.minWithdrawal)}). A Forte paga e anexa o comprovante aqui.</p>
+            <p>4. Peça o saque (mínimo {brl(settings.minWithdrawal)}) anexando a <b>nota fiscal</b> do valor — ela é obrigatória para declararmos os impostos. A Forte paga e anexa o comprovante aqui.</p>
           </div>
         </div>
       </div>
@@ -265,7 +271,10 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
           <ActionForm action={requestMyWithdrawal} success="Pedido de saque enviado! A Forte vai processar o pagamento." onDone={close} className="space-y-3">
             <p className="text-sm">Saldo disponível: <b>{brl(b.available)}</b></p>
             <Field label="Valor do saque (R$)" hint={`Mínimo de ${brl(settings.minWithdrawal)}.`}><input name="amount" type="number" step="0.01" min={settings.minWithdrawal} max={b.available} defaultValue={b.available.toFixed(2)} className="input" required /></Field>
-            <p className="text-xs text-muted">O pagamento vai para: {bankLine({ pixKey: a.pixKey, bankName: a.bankName, bankAgency: a.bankAgency, bankAccount: a.bankAccount })}</p>
+            <Field label="Nota fiscal (obrigatória)" hint="Emita a NF no valor do saque, em nome da Forte Company, e anexe em PDF, XML ou imagem (até 10 MB). Usamos para declarar os impostos.">
+              <input type="file" name="invoice" accept="application/pdf,.pdf,.xml,text/xml,application/xml,image/*" required className="block w-full text-xs file:mr-3 file:h-9 file:px-3 file:rounded-lg file:border-0 file:bg-brand/10 file:text-brand file:font-medium" />
+            </Field>
+            <p className="text-xs text-muted">O pagamento vai para: {bankLine({ pixKey: a.pixKey, bankName: a.bankName, bankAgency: a.bankAgency, bankAccount: a.bankAccount })} · <button type="button" className="text-brand" onClick={() => setOpen("banco")}>alterar</button></p>
             <div className="flex justify-end"><SubmitButton pendingText="Enviando...">Confirmar saque</SubmitButton></div>
           </ActionForm>
         )}
@@ -289,9 +298,9 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
         <p className="text-xs text-muted mt-3">O link atual é o mais recente que está ativo. Indicações feitas por links antigos continuam valendo com a divisão daquele link.</p>
       </Modal>
 
-      {isAff && (
-        <Modal open={open === "banco"} onClose={close} title="Dados bancários" size="md">
-          <ActionForm action={updateMyBank} success="Dados bancários salvos." onDone={close} className="space-y-3">
+      {saveBank && (
+        <Modal open={open === "banco"} onClose={close} title="Dados bancários para receber a comissão" size="md">
+          <ActionForm action={saveBank} success="Dados bancários salvos." onDone={close} className="space-y-3">
             <Field label="Chave Pix" hint="Com a chave Pix, banco e conta são opcionais."><input name="pixKey" defaultValue={a.pixKey ?? ""} className="input" /></Field>
             <div className="grid grid-cols-3 gap-3">
               <Field label="Banco" className="col-span-3 sm:col-span-1"><input name="bankName" defaultValue={a.bankName ?? ""} className="input" /></Field>
@@ -302,6 +311,40 @@ export function AffiliatePanel({ data, origin, mode = "affiliate" }: { data: Pan
             <Field label="CPF/CNPJ do titular"><input name="holderDocument" defaultValue={a.holderDocument ?? a.document ?? ""} className="input" /></Field>
             <div className="flex justify-end"><SubmitButton>Salvar</SubmitButton></div>
           </ActionForm>
+        </Modal>
+      )}
+
+      {isAff && (
+        <Modal open={open === "config"} onClose={close} title="Configurações" size="md">
+          <div className="space-y-5">
+            <section className="space-y-3">
+              <p className="text-sm font-medium flex items-center gap-2"><Landmark size={15} className="text-brand" /> Dados bancários</p>
+              <ActionForm action={updateMyBank} success="Dados bancários salvos." className="space-y-3">
+                <Field label="Chave Pix" hint="Com a chave Pix, banco e conta são opcionais."><input name="pixKey" defaultValue={a.pixKey ?? ""} className="input" /></Field>
+                <div className="grid grid-cols-3 gap-3">
+                  <Field label="Banco" className="col-span-3 sm:col-span-1"><input name="bankName" defaultValue={a.bankName ?? ""} className="input" /></Field>
+                  <Field label="Agência"><input name="bankAgency" defaultValue={a.bankAgency ?? ""} className="input" /></Field>
+                  <Field label="Conta"><input name="bankAccount" defaultValue={a.bankAccount ?? ""} className="input" /></Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Nome do titular"><input name="holderName" defaultValue={a.holderName ?? a.name} className="input" required /></Field>
+                  <Field label="CPF/CNPJ do titular"><input name="holderDocument" defaultValue={a.holderDocument ?? a.document ?? ""} className="input" /></Field>
+                </div>
+                <div className="flex justify-end"><SubmitButton className="btn-secondary">Salvar dados bancários</SubmitButton></div>
+              </ActionForm>
+            </section>
+            <section className="space-y-3 pt-4 border-t border-line">
+              <p className="text-sm font-medium flex items-center gap-2"><KeyRound size={15} className="text-brand" /> Nova senha</p>
+              <ActionForm action={updateMyPassword} success="Senha alterada." className="space-y-3">
+                <Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" required /></Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Nova senha"><input name="newPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
+                  <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
+                </div>
+                <div className="flex justify-end"><SubmitButton className="btn-secondary">Alterar senha</SubmitButton></div>
+              </ActionForm>
+            </section>
+          </div>
         </Modal>
       )}
 
