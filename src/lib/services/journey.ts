@@ -6,29 +6,36 @@ import { getSetting } from "@/lib/bootstrap";
 
 export const JOURNEY_STEPS: { key: JourneyKey; label: string; short: string; recurring?: boolean; description: string }[] = [
   { key: "GRUPO_CRIADO", label: "Grupo criado", short: "Grupo", description: "Criação do grupo de WhatsApp com o cliente" },
-  { key: "CONTRATO", label: "Contrato", short: "Contrato", description: "Envio e assinatura do contrato" },
+  { key: "BOAS_VINDAS", label: "Mensagem de boas-vindas", short: "Boas-vindas", description: "Mensagem de boas-vindas enviada no grupo, apresentando a equipe e os próximos passos" },
   { key: "FORMULARIO", label: "Formulário", short: "Formulário", description: "Formulário estratégico enviado e preenchido" },
+  { key: "BRIEFING", label: "Briefing", short: "Briefing", description: "Briefing do negócio: público, oferta, diferenciais, concorrentes e referências" },
   { key: "ONBOARDING", label: "Onboarding", short: "Onboarding", description: "Reunião de alinhamento, objetivos, metas e plano de ação" },
+  { key: "IMPLEMENTACAO", label: "Implementação", short: "Implementação", description: "Configuração de contas, campanhas, CRM, criativos e tudo que precisa estar no ar" },
   { key: "REUNIOES_SEMANAIS", label: "Reuniões semanais", short: "Reuniões", recurring: true, description: "Atividade recorrente durante toda a execução do contrato" },
   { key: "RELATORIOS", label: "Relatórios", short: "Relatórios", recurring: true, description: "Entrega recorrente de relatórios de resultados" },
 ];
+export const JOURNEY_KEYS = new Set<string>(JOURNEY_STEPS.map((s) => s.key));
+/** Só as etapas da jornada atual (etapas antigas, como "Contrato", ficam fora da barra e do percentual). */
+export const currentSteps = <T extends { key: string }>(steps: T[]) => steps.filter((s) => JOURNEY_KEYS.has(s.key));
+export const DEFAULT_STEP_DAYS: Record<string, number> = { GRUPO_CRIADO: 1, BOAS_VINDAS: 1, FORMULARIO: 3, BRIEFING: 5, ONBOARDING: 7, IMPLEMENTACAO: 14 };
 export const stepLabel = (k: JourneyKey) => JOURNEY_STEPS.find((s) => s.key === k)?.label ?? k;
 
 /** Cria a jornada completa para um cliente novo (idempotente). */
 export async function createJourneyForClient(clientId: string, ownerId?: string | null, closedAt = new Date()) {
-  const cfg = await getSetting<{ stepDays: Record<string, number> }>("journey", { stepDays: { GRUPO_CRIADO: 1, CONTRATO: 3, FORMULARIO: 7, ONBOARDING: 10 } });
+  const cfg = await getSetting<{ stepDays: Record<string, number> }>("journey", { stepDays: DEFAULT_STEP_DAYS });
   const existing = await db.select({ key: t.journeySteps.key }).from(t.journeySteps).where(eq(t.journeySteps.clientId, clientId));
   const have = new Set(existing.map((e) => e.key));
-  const rows = JOURNEY_STEPS.filter((s) => !have.has(s.key)).map((s, i) => ({
+  const rows = JOURNEY_STEPS.map((s, i) => ({ s, i })).filter(({ s }) => !have.has(s.key)).map(({ s, i }) => ({
     clientId, key: s.key, order: i + 1, recurring: !!s.recurring, ownerId: ownerId ?? null,
-    dueAt: s.recurring ? null : addDays(startOfDay(closedAt), cfg.stepDays[s.key] ?? 7),
+    dueAt: s.recurring ? null : addDays(startOfDay(closedAt), cfg.stepDays?.[s.key] ?? DEFAULT_STEP_DAYS[s.key] ?? 7),
     status: "PENDENTE" as const,
   }));
   if (rows.length) await db.insert(t.journeySteps).values(rows);
 }
 
 /** Percentual de conclusão: etapas fixas concluídas + etapas recorrentes "em andamento/concluído" contam. */
-export function journeyProgress(steps: { key: JourneyKey; status: string; recurring: boolean }[]) {
+export function journeyProgress(all: { key: JourneyKey; status: string; recurring: boolean }[]) {
+  const steps = currentSteps(all);
   if (!steps.length) return 0;
   const done = steps.filter((s) => (s.recurring ? s.status !== "PENDENTE" : s.status === "CONCLUIDO")).length;
   return Math.round((done / steps.length) * 100);

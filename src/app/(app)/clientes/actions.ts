@@ -139,7 +139,7 @@ export async function updateJourneyStep(clientId: string, key: JourneyKey, fd: F
   const file = fd.get("file"); delete data.file;
   if (file instanceof File && file.size > 0) {
     const s = await saveFile(file, key.toLowerCase());
-    await db.insert(t.documents).values({ name: s.name, url: s.url, mimeType: s.mimeType, size: s.size, category: key === "CONTRATO" ? "contrato" : key === "FORMULARIO" ? "formulario" : "outro", clientId, uploadedBy: user.id });
+    await db.insert(t.documents).values({ name: s.name, url: s.url, mimeType: s.mimeType, size: s.size, category: key === "CONTRATO" ? "contrato" : key === "FORMULARIO" ? "formulario" : key === "BRIEFING" ? "briefing" : "outro", clientId, uploadedBy: user.id });
   }
   const prev = await db.query.journeySteps.findFirst({ where: and(eq(t.journeySteps.clientId, clientId), eq(t.journeySteps.key, key)) });
   await db.update(t.journeySteps).set({ status, completedAt: status === "CONCLUIDO" ? (prev?.completedAt ?? new Date()) : null, notes: o.notes || null, ownerId: o.ownerId || null, dueAt: o.dueAt ? new Date(o.dueAt) : prev?.dueAt ?? null, data: { ...(prev?.data ?? {}), ...data } })

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { asc } from "drizzle-orm";
-import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, ArrowUp, ArrowDown, Pencil, Plus, Inbox, RefreshCw } from "lucide-react";
+import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, ArrowUp, ArrowDown, Pencil, Plus, Inbox, RefreshCw } from "lucide-react";
 import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { PageHeader, Field, SubmitButton, Badge, Avatar } from "@/components/ui";
@@ -9,19 +9,20 @@ import { ModalButton, CloseOnDone } from "@/components/modal-button";
 import { getSetting } from "@/lib/bootstrap";
 import { demoStats } from "@/lib/demo";
 import { ROLE_LABEL } from "@/lib/permissions";
-import { JOURNEY_STEPS } from "@/lib/services/journey";
+import { JOURNEY_STEPS, DEFAULT_STEP_DAYS } from "@/lib/services/journey";
 import { cn } from "@/lib/utils";
 import { getIntakeSettings } from "@/lib/services/lead-intake";
 import { CopyField } from "./lead-intake";
-import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, rotateIntakeKey, saveIntakeDistribution } from "./actions";
+import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, changeMyPassword, saveBank, rotateIntakeKey, saveIntakeDistribution } from "./actions";
 
 export const metadata = { title: "Configurações" };
 export const dynamic = "force-dynamic";
-const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["entrada", "Entrada de leads", Inbox], ["demo", "Dados de demonstração", Database]] as const;
+const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["entrada", "Entrada de leads", Inbox], ["demo", "Dados de demonstração", Database]] as const;
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ s?: string }> }) {
   await requirePage("settings.manage");
   const { s = "empresa" } = await searchParams;
+  const bank = await getSetting<Record<string, string>>("bank", {});
   const [company, goals, journey, users, stages, rules, sources, loss, cats, types, demo] = await Promise.all([
     getSetting<Record<string, string>>("company", { name: "Forte Company" }), getSetting<{ monthly: number }>("goals", { monthly: 0 }), getSetting<{ stepDays: Record<string, number> }>("journey", { stepDays: {} }),
     db.select().from(t.users).orderBy(asc(t.users.name)), db.select().from(t.pipelineStages).orderBy(asc(t.pipelineStages.order)), db.select().from(t.scoringRules),
@@ -54,6 +55,27 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <nav className="card p-2 h-fit">{SECTIONS.map(([k, l, I]) => <Link key={k} href={`?s=${k}`} className={cn("flex items-center gap-2 px-3 py-2 rounded-xl text-sm", s === k ? "bg-brand/10 text-brand font-medium" : "text-muted hover:text-fg hover:bg-surface-2")}><I size={16} />{l}</Link>)}</nav>
         <div className="space-y-5">
           {s === "entrada" && <LeadIntakeSection />}
+          {s === "seguranca" && <>
+            <div className="card p-5"><p className="font-medium mb-1 flex items-center gap-2"><KeyRound size={16} className="text-brand" /> Nova senha</p><p className="text-sm text-muted mb-4">Troque a senha do seu acesso ao FORTE CRM.</p>
+              <ActionForm action={changeMyPassword} reset success="Senha alterada com sucesso." className="grid sm:grid-cols-3 gap-4">
+                <Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" required /></Field>
+                <Field label="Nova senha"><input name="newPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
+                <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
+                <div className="sm:col-span-3 flex justify-end"><SubmitButton>Alterar senha</SubmitButton></div>
+              </ActionForm></div>
+            <div className="card p-5"><p className="font-medium mb-1 flex items-center gap-2"><Landmark size={16} className="text-brand" /> Dados bancários da empresa</p><p className="text-sm text-muted mb-4">Conta onde a Forte Company recebe os pagamentos dos clientes.</p>
+              <ActionForm action={saveBank} success="Dados bancários salvos." className="grid sm:grid-cols-3 gap-4">
+                <Field label="Tipo de chave Pix"><select name="pixType" className="input" defaultValue={bank.pixType ?? ""}><option value="">—</option><option value="cnpj">CNPJ</option><option value="cpf">CPF</option><option value="email">E-mail</option><option value="telefone">Telefone</option><option value="aleatoria">Aleatória</option></select></Field>
+                <Field label="Chave Pix" className="sm:col-span-2"><input name="pixKey" className="input" defaultValue={bank.pixKey ?? ""} /></Field>
+                <Field label="Banco"><input name="bankName" className="input" defaultValue={bank.bankName ?? ""} /></Field>
+                <Field label="Agência"><input name="bankAgency" className="input" defaultValue={bank.bankAgency ?? ""} /></Field>
+                <Field label="Conta"><input name="bankAccount" className="input" defaultValue={bank.bankAccount ?? ""} /></Field>
+                <Field label="Tipo de conta"><select name="accountType" className="input" defaultValue={bank.accountType ?? ""}><option value="">—</option><option value="corrente">Corrente</option><option value="poupanca">Poupança</option><option value="pagamento">Pagamento</option></select></Field>
+                <Field label="Titular"><input name="holderName" className="input" defaultValue={bank.holderName ?? company.name} /></Field>
+                <Field label="CPF/CNPJ do titular"><input name="holderDocument" className="input" defaultValue={bank.holderDocument ?? company.cnpj ?? ""} /></Field>
+                <div className="sm:col-span-3 flex justify-end"><SubmitButton>Salvar dados bancários</SubmitButton></div>
+              </ActionForm></div>
+          </>}
           {s === "empresa" && <div className="card p-5"><p className="font-medium mb-4">Dados da empresa</p>
             <ActionForm action={saveCompany} success="Dados salvos." className="grid sm:grid-cols-2 gap-4">
               <Field label="Nome"><input name="name" className="input" defaultValue={company.name} /></Field><Field label="Slogan"><input name="tagline" className="input" defaultValue={company.tagline ?? ""} /></Field>
@@ -66,7 +88,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <ActionForm action={saveGoals} success="Metas salvas." className="space-y-5">
               <Field label="Meta mensal global (R$)"><input name="monthly" type="number" step="0.01" className="input max-w-xs" defaultValue={goals.monthly} /></Field>
               <div><p className="label">Metas individuais (R$ / mês)</p><div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">{users.filter((u) => u.active && u.role !== "OPERACIONAL").map((u) => <div key={u.id} className="flex items-center gap-2"><Avatar name={u.name} src={u.avatarUrl} size={26} /><span className="text-sm flex-1 truncate">{u.name}</span><input name={`goal_${u.id}`} type="number" step="0.01" className="input h-9 w-32" defaultValue={Number(u.monthlyGoal)} /></div>)}</div></div>
-              <div><p className="label">Prazos das etapas (dias após fechamento)</p><div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{JOURNEY_STEPS.filter((x) => !x.recurring).map((x) => <Field key={x.key} label={x.label}><input name={`d_${x.key}`} type="number" min={0} className="input" defaultValue={journey.stepDays?.[x.key] ?? 7} /></Field>)}</div></div>
+              <div><p className="label">Prazos das etapas (dias após fechamento)</p><div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{JOURNEY_STEPS.filter((x) => !x.recurring).map((x) => <Field key={x.key} label={x.label}><input name={`d_${x.key}`} type="number" min={0} className="input" defaultValue={journey.stepDays?.[x.key] ?? DEFAULT_STEP_DAYS[x.key] ?? 7} /></Field>)}</div></div>
               <div className="flex justify-end"><SubmitButton>Salvar metas</SubmitButton></div>
             </ActionForm></div>}
 

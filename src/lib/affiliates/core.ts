@@ -127,7 +127,7 @@ export async function getPanelData(affiliateId: string) {
     maxPercent: maxPercentOf(affiliate, settings.maxPercent),
     links: links.map((l) => ({ id: l.id, code: l.code, active: l.active, clicks: l.clicks, createdAt: l.createdAt, referrals: referrals.filter((r) => r.linkId === l.id).length, commissionPercent: num(l.commissionPercent), discountPercent: num(l.discountPercent) })),
     statement, future,
-    withdrawals: withdrawals.map((w) => ({ id: w.id, amount: num(w.amount), status: w.status, bank: w.bank, receiptUrl: w.receiptUrl, notes: w.notes, requestedAt: w.requestedAt, processedAt: w.processedAt })),
+    withdrawals: withdrawals.map((w) => ({ id: w.id, amount: num(w.amount), status: w.status, bank: w.bank, receiptUrl: w.receiptUrl, invoiceUrl: w.invoiceUrl, invoiceName: w.invoiceName, notes: w.notes, requestedAt: w.requestedAt, processedAt: w.processedAt })),
   };
 }
 export type PanelData = NonNullable<Awaited<ReturnType<typeof getPanelData>>>;
@@ -161,7 +161,7 @@ export async function createReferralFromLink(code: string, d: { name: string; co
 }
 
 /** Pedido de saque: trava por afiliado para não sacar duas vezes o mesmo saldo. */
-export async function requestWithdrawal(affiliateId: string, amount: number) {
+export async function requestWithdrawal(affiliateId: string, amount: number, invoice?: { url: string; name: string }) {
   const settings = await getAffiliateSettings();
   await syncCommissions();
   return db.transaction(async (tx) => {
@@ -179,7 +179,7 @@ export async function requestWithdrawal(affiliateId: string, amount: number) {
     if (value < settings.minWithdrawal) throw new Error(`O saque mínimo é de R$ ${settings.minWithdrawal.toFixed(2).replace(".", ",")}.`);
     if (value > available + 0.001) throw new Error("O valor é maior que o seu saldo disponível.");
     const bank = { bankName: a.bankName, bankAgency: a.bankAgency, bankAccount: a.bankAccount, pixKey: a.pixKey, holderName: a.holderName, holderDocument: a.holderDocument };
-    const [row] = await tx.insert(t.affiliateWithdrawals).values({ affiliateId, amount: value.toFixed(2), bank }).returning();
+    const [row] = await tx.insert(t.affiliateWithdrawals).values({ affiliateId, amount: value.toFixed(2), bank, invoiceUrl: invoice?.url ?? null, invoiceName: invoice?.name ?? null }).returning();
     return { withdrawal: row, affiliateName: a.name };
   });
 }

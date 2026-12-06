@@ -12,7 +12,7 @@ export function JourneyBar({ steps, compact, activeKey, hrefBase }: { steps: Ste
   return (
     <div>
       <div className="flex items-center gap-2 mb-2"><div className="h-2 flex-1 rounded-full bg-surface-2 overflow-hidden"><div className={cn("h-full rounded-full transition-all", pct === 100 ? "bg-emerald-500" : "bg-brand")} style={{ width: `${pct}%` }} /></div><span className="text-xs font-medium tabular-nums w-10 text-right">{pct}%</span></div>
-      <ol className={cn("grid gap-1", compact ? "grid-cols-6" : "grid-cols-3 sm:grid-cols-6")}>
+      <ol className={cn("grid gap-1", compact ? "grid-cols-8" : "grid-cols-4 sm:grid-cols-8")}>
         {JOURNEY_STEPS.map((def, i) => {
           const s = map.get(def.key); const st = s?.status ?? "PENDENTE"; const late = s ? isStepLate(s) : false;
           const inner = (
