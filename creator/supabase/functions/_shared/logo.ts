@@ -4,6 +4,7 @@
 // Sem imports e sem recursos exclusivos do Deno.
 
 import { BRANDING_SKILL, LOGO_SKILL } from "./logo-skill.ts";
+import { wishLine, wishRule } from "./wish.ts";
 export { BRANDING_SKILL, LOGO_SKILL };
 
 export const clip = (s: unknown, n: number) => String(s ?? "").trim().slice(0, n);
@@ -78,6 +79,8 @@ export interface LogoForm {
   kind: string                  // auto | wordmark | symbol_name | emblem | monogram | abstract | mascot
   colors: string[]              // hex; vazio = a IA escolhe
   mood: string[]; slogan?: string; avoid?: string; notes?: string; count?: number
+  /** o que a pessoa quer ver na logo, com as palavras dela */
+  wish?: string
 }
 export const APPROACHES: { id: string; label: string; hint: string }[] = [
   { id: "minimalista", label: "Minimalista", hint: "Poucas formas, muito respiro, só o essencial." },
@@ -109,7 +112,7 @@ export function sanitizeForm(raw: unknown): LogoForm {
   return {
     company: clip(r.company, 80), segment: clip(r.segment, 120), offer: clip(r.offer, 700), audience: clip(r.audience, 300), city: clip(r.city, 80),
     approach: list(r.approach, 4, 30), kind: clip(r.kind, 20) || "auto", colors: (Array.isArray(r.colors) ? r.colors : []).map(normHex).filter(Boolean).slice(0, 5) as string[],
-    mood: list(r.mood, 6, 30), slogan: clip(r.slogan, 90), avoid: clip(r.avoid, 400), notes: clip(r.notes, 900), count: Math.max(1, Math.min(6, Number(r.count) || 4)),
+    mood: list(r.mood, 6, 30), slogan: clip(r.slogan, 90), avoid: clip(r.avoid, 400), notes: clip(r.notes, 900), wish: clip(r.wish, 3000), count: Math.max(1, Math.min(12, Number(r.count) || 4)),
   };
 }
 
@@ -127,6 +130,7 @@ export function formBlock(f: LogoForm): string {
     f.slogan ? `- Slogan (grafia EXATA): "${f.slogan}"` : "- Slogan: nenhum (não escreva slogan)",
     f.avoid ? `- Evitar: ${f.avoid}` : "",
     f.notes ? `- Observações do cliente: ${f.notes}` : "",
+    wishLine(f.wish),
   ].filter(Boolean).join("\n");
 }
 
@@ -140,6 +144,7 @@ export function logoIdeateSystem(o: { baseDoc?: string | null; brandDoc?: string
 ${o.baseDoc ? `# TREINAMENTO DE LOGOS DA CASA\n${o.baseDoc}\n` : ""}${o.brandDoc ? `# TREINAMENTO DE LOGOS DESTA EMPRESA\n${o.brandDoc}\n` : ""}${o.extra ? `# REGRAS EXTRAS DA AGÊNCIA\n${o.extra}\n` : ""}
 # SUA TAREFA AGORA
 Aplique o processo (seção 1) ao briefing do usuário e entregue ${o.count} CONCEITO(S) de logo, cada um de um território diferente. Para cada conceito escreva a grande ideia, o símbolo (se houver), a tipografia, a composição, as cores e um "image_brief": instruções visuais concretas para o gerador de imagens (formas, proporções, construção, desenho das letras), obedecendo às regras da seção 7 (sem cara de IA) e da seção 11 (entrega em fundo branco, cores chapadas).
+${wishRule({ what: "a logo", tags: "IMAGENS ETIQUETADAS (lista \"IMAGENS ANEXAS PELO USUÁRIO\"): identidade = a nova logo combina com aquela paleta, clima e peso de letra; manter um elemento = preserve a ideia daquele símbolo, mascote ou letra e refine o acabamento; concorrente = estude e faça DIFERENTE; tentativa anterior = resolva o que incomoda; inspiração = absorva a sensação; EVITAR = nada daquela imagem (símbolo, forma, clima) e escreva em cada conceito, em uma frase, o que fugir dela. " })}
 REFERÊNCIAS VISUAIS: você está VENDO logos reais do treino do usuário, numeradas (REF n). Para cada conceito escolha de 1 a 3 REFs e diga em "refs" o que emular de cada uma (nível de acabamento, construção, peso do traço, equilíbrio entre símbolo e nome, espaçamento), variando as escolhas entre os conceitos. NUNCA copie as formas, letras ou símbolos delas: copie o nível e o rigor.
 Responda SOMENTE em JSON válido, em português do Brasil, neste formato:
 {
@@ -161,7 +166,7 @@ Responda SOMENTE em JSON válido, em português do Brasil, neste formato:
 
 export function logoIdeateUser(o: IdeateInput): string {
   const lines = [`# BRIEFING\n${formBlock(o.form)}`];
-  const roleTxt: Record<string, string> = { competitor: "Logo de CONCORRENTE (diferencie-se dela)", attempt: "Tentativa anterior que NÃO ficou como o cliente queria (corrija o que incomoda)", inspiration: "Inspiração (absorva a sensação, não o desenho)" };
+  const roleTxt: Record<string, string> = { identity: "IDENTIDADE VISUAL que a empresa já usa (a logo precisa combinar com esta paleta, este clima e este peso de letra; não copie símbolos nem textos)", competitor: "Logo de CONCORRENTE (diferencie-se dela)", keep: "ELEMENTO PARA MANTER/APROVEITAR (um símbolo, mascote, forma ou letra que o cliente quer na nova logo; preserve a ideia e melhore o acabamento)", avoid: "EVITAR (o cliente NÃO quer algo parecido com esta imagem: nem o símbolo, nem a forma, nem o clima; no conceito escreva em uma frase o que fugir dela)", attempt: "Tentativa anterior que NÃO ficou como o cliente queria (corrija o que incomoda)", inspiration: "Inspiração (absorva a sensação, não o desenho)" };
   if (o.inputs.length) lines.push(`# IMAGENS ANEXAS PELO USUÁRIO\n${o.inputs.map((i, n) => `${n + 1}. ${roleTxt[i.role] ?? i.role}${i.note ? ` — nota: ${i.note}` : ""}`).join("\n")}\nAs imagens seguem anexadas nesta ordem.`);
   if (o.usedConcepts?.length) lines.push(`# JÁ EXISTEM ESTES CONCEITOS (não repita nenhum)\n${o.usedConcepts.map((c) => `- ${c}`).join("\n")}`);
   if (o.refine) lines.push(`# AJUSTE PEDIDO\nConceito anterior: ${JSON.stringify(o.refine.previous).slice(0, 1800)}\nO usuário pediu: ${o.refine.feedback}\nDevolva ${o.count} conceito(s) que resolvam isso, mantendo o que não foi criticado.`);
@@ -183,11 +188,13 @@ export function sanitizeConcepts(raw: unknown, want: number, form: LogoForm, max
   return { positioning: clip(r.positioning, 500), cliches: arr(r.cliches, 8, 120), concepts };
 }
 
-export interface LogoAttach { role: "style" | "competitor" | "attempt" | "inspiration" | "parent"; note?: string | null }
+export interface LogoAttach { role: "style" | "identity" | "keep" | "competitor" | "attempt" | "inspiration" | "parent"; note?: string | null }
 export function logoAttachmentsBlock(list: LogoAttach[]): string {
   if (!list.length) return "";
   const t: Record<string, string> = {
     style: "LOGO REAL DO TREINO da agência: absorva o nível de acabamento, o rigor e o gosto (construção, peso do traço, equilíbrio, espaçamento); NÃO copie formas, letras nem símbolos",
+    identity: "IDENTIDADE VISUAL que a empresa já usa (artes dela): a nova logo precisa parecer da mesma família (paleta, clima, peso das letras, estilo das formas). NÃO copie símbolos, logos nem textos dessas artes",
+    keep: "ELEMENTO PARA MANTER: o cliente quer este símbolo, mascote, forma ou letra na nova logo. Preserve a ideia e a forma reconhecível e refine o acabamento (limpeza, simetria, peso do traço)",
     competitor: "LOGO DE CONCORRENTE: estude e FAÇA DIFERENTE; a nova logo não pode ser confundida com ela",
     attempt: "TENTATIVA ANTERIOR que o cliente não aprovou: resolva o que a incomoda, não apenas varie",
     inspiration: "INSPIRAÇÃO do cliente: aproveite a sensação (ritmo, geometria, contraste), não o desenho",

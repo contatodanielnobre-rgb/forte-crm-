@@ -2,6 +2,7 @@
 // (texto ou áudio), abre o estúdio daquela arte, planeja, cria a versão nova, confere e entrega. O designer paga os
 // créditos de uma imagem só quando a arte passa na conferência. Chamada apenas pelo servidor (segredo em settings).
 // É a irmã da approval-agent (usada no Forte CRM), com as tabelas, créditos e avisos do Kriar.
+import { files } from "../_shared/files.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { artSystemBlock, chatJson, sanitizeArt, type Art } from "../_shared/art.ts";
 import { transcribeAudio } from "../_shared/elements.ts";
@@ -47,14 +48,14 @@ const same = (a: string, b: string) => { if (a.length !== b.length) return false
 
 const mimeOf = (path: string) => (/\.jpe?g$/i.test(path) ? "image/jpeg" : /\.webp$/i.test(path) ? "image/webp" : "image/png");
 async function file(admin: Db, bucket: string, path: string): Promise<ImgRef> {
-  const { data, error } = await admin.storage.from(bucket).download(path);
+  const { data, error } = await files(admin, bucket).download(path);
   if (error || !data) throw new Error(`A arte não existe mais (${path.split("/").pop()}).`);
   return { name: path.split("/").pop() ?? "arte.png", mime: mimeOf(path), bytes: new Uint8Array(await data.arrayBuffer()) };
 }
 
 /** a IA de visão busca a imagem direto no armazenamento: carregar e converter todos os slides aqui dentro derrubava a função no meio do planejamento */
 async function view(admin: Db, bucket: string, path: string, detail: "low" | "high" = "low") {
-  const { data, error } = await admin.storage.from(bucket).createSignedUrl(path, 900);
+  const { data, error } = await files(admin, bucket).createSignedUrl(path, 900);
   if (error || !data?.signedUrl) throw new Error(`A arte não existe mais (${path.split("/").pop()}).`);
   return { type: "image_url", image_url: { url: data.signedUrl, detail } };
 }
@@ -315,7 +316,7 @@ async function generate(admin: Db, rev: Row) {
   const out = await openaiImage({ key: ai.key, model: apiModel, prompt, aspect, quality, refs });
   const bytes = size ? await fitAspect(out.bytes, size.w, size.h) : out.bytes;
   const path = `${rev.owner}/ajustes/${rev.share_id}/${rev.id}-${attempt}.png`;
-  const up = await admin.storage.from("kreator-share").upload(path, bytes, { contentType: "image/png", upsert: true });
+  const up = await files(admin, "kreator-share").upload(path, bytes, { contentType: "image/png", upsert: true });
   if (up.error) throw new Error(`Não consegui guardar a arte: ${up.error.message}`);
   await step(admin, rev, "criar", "done", "Arte nova pronta.");
   await save(admin, rev, { status: "CONFERINDO", attempts: attempt, result_path: path, failures: 0 });

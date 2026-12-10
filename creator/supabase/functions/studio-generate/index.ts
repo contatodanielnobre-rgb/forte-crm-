@@ -23,6 +23,10 @@
 //   pattern_create / pattern_observe / pattern_finish / pattern_sample   "Seguir layout": padrão da empresa (usa studio_say e studio_image para criar)
 // Provedores: openai, google (Nano Banana / Imagen), fal, ideogram, stability, recraft e custom (compatível com OpenAI).
 // As chaves vêm de studio_provider_keys (nunca passam pelo navegador).
+import { files } from "../_shared/files.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Buffer } from "node:buffer";
+import { bananaImage } from "../_shared/google-image.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { compileSkill } from "../_shared/brand-skill.ts";
 import { OBSERVE_SYSTEM, categoryBlock, fits, observePrompt, sanitizeRefObs, type RefObs } from "../_shared/categories.ts";
@@ -40,7 +44,8 @@ import { carouselStudio } from "../_shared/art-build.ts";
 import { DESCRIBE_SYSTEM, describePrompt, isCast, selectImageRefs, transcribeAudio, vocabularyPrompt, type Attachment, type CastItem, type CompetitorPlan, type LogoPlan } from "../_shared/elements.ts";
 import { ANALYZE_SYSTEM, sanitizePlan, sanitizeStyle, videoPlanSystem, videoPlanUser, type VideoPlanInput } from "../_shared/video.ts";
 import { brandImportIntro, brandImportSystem, filterImportColors } from "../_shared/import.ts";
-import { THUMB_CATEGORIES, THUMB_OBSERVE_SYSTEM, THUMB_SYNTH_SYSTEM, buildThumbPrompt, buildThumbRefinePrompt, compileThumbSkill, computeThumbStats, exemplarsBlock, learnedBlock, pickRefCandidates, recentBlock, sanitizeObservations, sanitizeThumbAnalysis, sanitizeThumbConcepts, sanitizeThumbForm, thumbIdeateSystem, thumbIdeateUser, thumbObservePrompt, thumbSynthUser, hasLearned, type ThumbAnalysis, type ThumbAttach, type ThumbConcept, type ThumbObs } from "../_shared/thumb.ts";
+import { wishRule } from "../_shared/wish.ts";
+import { THUMB_CATEGORIES, THUMB_MAX_IDEAS, IDEA_BATCH, ideaBatches, THUMB_OBSERVE_SYSTEM, THUMB_SYNTH_SYSTEM, buildThumbPrompt, buildThumbRefinePrompt, compileThumbSkill, computeThumbStats, exemplarsBlock, learnedBlock, pickRefCandidates, recentBlock, sanitizeObservations, sanitizeThumbAnalysis, sanitizeThumbConcepts, sanitizeThumbForm, thumbIdeateSystem, thumbIdeateUser, thumbObservePrompt, thumbSynthUser, hasLearned, type ThumbAnalysis, type ThumbAttach, type ThumbConcept, type ThumbObs } from "../_shared/thumb.ts";
 import { FONT_ANALYZE_SYSTEM, computeFontProfile, fontAnalyzePrompt, sanitizeFontMatch, type Cand, type FontMatch, type FontProfile } from "../_shared/fonts.ts";
 import { buildPhotoMockupPrompt, LOGO_INSPECT_PROMPT, LOGO_INSPECT_SYSTEM, LOGO_TRAIN_PROMPT, LOGO_TRAIN_SYSTEM, brandingPlanSystem, brandingPlanUser, buildLogoPrompt, buildLogoRefinePrompt, buildMockupPrompt, compileLogoSkill, defaultScenes, logoIdeateSystem, logoIdeateUser, sanitizeConcepts, sanitizeForm, sanitizeInspect, sanitizeLogoAnalysis, sanitizeScenes, type LogoAnalysis, type LogoAttach } from "../_shared/logo.ts";
 
@@ -66,11 +71,8 @@ class Fail extends Error { constructor(msg: string, public status = 400, public 
 
 // ---------- utilidades ----------
 const b64ToBytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-function bytesToB64(u8: Uint8Array) {
-  let s = ""; const chunk = 0x8000;
-  for (let i = 0; i < u8.length; i += chunk) s += String.fromCharCode(...u8.subarray(i, i + chunk));
-  return btoa(s);
-}
+// nativo: o laço em JavaScript pesava no limite de CPU com artes 2K
+const bytesToB64 = (u8: Uint8Array) => Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString("base64");
 async function open(stored: string) {
   if (stored.startsWith("plain:")) return stored.slice(6);
   const raw = Deno.env.get("STUDIO_ENC_KEY");
@@ -96,6 +98,9 @@ function targetSize(aspect: string): [number, number] {
 }
 const px16 = (n: number) => Math.max(256, Math.round(n / 16) * 16);
 
+/** Preenchido só no pedido de uma conta liberada que escolheu o Nano Banana 3. */
+const banana = new AsyncLocalStorage<{ key: string }>();
+
 /** Largura e altura lidas do cabeçalho do PNG (sem decodificar a imagem). */
 function pngSize(b: Uint8Array): { w: number; h: number } | null {
   if (b.length < 24 || b[0] !== 0x89 || b[1] !== 0x50) return null;
@@ -108,6 +113,8 @@ async function finalize(bytes: Uint8Array, aspect: string, opts: { flatten?: boo
   // 4K sai do modelo já na proporção pedida: guarda como veio (reprocessar 8 milhões de pixels aqui estoura o limite de CPU)
   const big = pngSize(bytes);
   if (big && big.w * big.h > 4_500_000) return { bytes, w: big.w, h: big.h };
+  // Nano Banana já entrega na proporção e sem transparência: guarda como veio (reduzir aqui estragaria as letras)
+  if (banana.getStore() && big) return { bytes, w: big.w, h: big.h };
   try {
     const { Image } = await import("https://deno.land/x/imagescript@1.3.0/mod.ts");
     let img = await Image.decode(bytes);
@@ -119,7 +126,7 @@ async function finalize(bytes: Uint8Array, aspect: string, opts: { flatten?: boo
     else if (have < want / 1.005) { h = Math.round(w / want); y = Math.round((img.height - h) / 2); }
     let out = (x || y) ? img.crop(x, y, w, h) : img;
     const [tw, th] = targetSize(aspect);
-    if (out.width > tw) out = out.resize(tw, th);
+    if (!google && out.width > tw) out = out.resize(tw, th);
     return { bytes: await out.encode(), w: out.width, h: out.height };
   } catch (_) {
     return { bytes };
@@ -149,6 +156,9 @@ interface Out { bytes: Uint8Array; usage?: Usage }
 
 /** Custo em US$ a partir do "usage" (tabela de tokens da OpenAI: texto de entrada 5, imagem de entrada 8, imagem de saída 30 por 1M). */
 function costFromUsage(provider: string, u?: Usage): number | null {
+  // Nano Banana já vem com o custo calculado
+  const ready = (u as { cost_usd?: number } | null | undefined)?.cost_usd;
+  if (typeof ready === "number") return ready;
   return provider === "openai" ? usageCost(u) : null;
 }
 
@@ -229,6 +239,8 @@ async function recraft(i: GenInput): Promise<Uint8Array> {
 }
 
 async function runProvider(i: GenInput): Promise<Out> {
+  const b = banana.getStore();
+  if (b) return await bananaImage({ ...i, key: b.key });
   switch (i.provider) {
     case "openai": return openaiLike(i, "https://api.openai.com/v1");
     case "custom": return openaiLike(i, (i.baseUrl ?? "").replace(/\/$/, ""));
@@ -245,7 +257,8 @@ async function runProvider(i: GenInput): Promise<Out> {
 {
   const watcher = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
   watchProviders({
-    down: async (provider, issue) => { const { error } = await watcher.rpc("kreator_provider_down", { p_provider: provider, p_kind: issue.kind, p_code: issue.code }); if (error) console.warn("aviso de API", error.message); },
+    // o Google só roda no teste do Nano Banana: o saldo dele acabar não é "a plataforma parou"
+    down: async (provider, issue) => { if (provider === "google") return; const { error } = await watcher.rpc("kreator_provider_down", { p_provider: provider, p_kind: issue.kind, p_code: issue.code }); if (error) console.warn("aviso de API", error.message); },
     up: async (provider, startedAt) => { await watcher.rpc("kreator_provider_up", { p_provider: provider, p_started: startedAt }); },
   });
 }
@@ -315,6 +328,13 @@ Deno.serve(async (req) => {
     let body = JSON.parse(raw) as Record<string, unknown>;
     const action = String(body.action ?? "");
     const ctx: Ctx = { asCaller, admin, userId: me.user.id };
+    // teste do Nano Banana 3: só contas da lista, e só quando a pessoa escolhe no seletor
+    let google: { key: string } | null = null;
+    if (body.engine === "nano-banana-3") {
+      const { data: beta } = await admin.from("studio_beta_users").select("email").eq("email", String(me.user.email ?? "").toLowerCase()).maybeSingle();
+      if (beta) google = { key: (await providerKey(ctx, "google")).key };
+    }
+    const withEngine = <T>(run: () => Promise<T>) => (google ? banana.run(google, run) : run());
     // Kriar AI: o cliente que paga a mensalidade usa só as ações de criação, gasta créditos e nunca vê os bastidores
     if (customer) {
       body = clampBody(body) as Record<string, unknown>;
@@ -322,9 +342,9 @@ Deno.serve(async (req) => {
       const { data: mine, error } = await admin.from("studio_brands").select("id").or(`owner_id.eq.${me.user.id},is_base.is.true`);
       if (error) throw new Fail("Não consegui conferir as suas marcas.", 500);
       ctx.brands = new Set((mine ?? []).map((b) => String(b.id).toLowerCase()));
-      return json(await customerCall(ctx, action, body));
+      return json(await withEngine(() => customerCall(ctx, action, body)));
     }
-    return json(await route(ctx, action, body));
+    return json(await withEngine(() => route(ctx, action, body)));
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (fromQueue) {
@@ -332,6 +352,7 @@ Deno.serve(async (req) => {
       const status = issueInMessage(message) ? 503 : e instanceof Fail ? e.status : 500;
       return json({ error: customer && status >= 500 ? publicError(message) : message, detail: message, code: issueInMessage(message) ? "provider_down" : e instanceof Fail ? e.code : undefined }, status);
     }
+    if (message.startsWith("Nano Banana: ")) return json({ error: message }, 400);
     // sem saldo ou chave recusada no provedor: o cliente vê “tente mais tarde” (os créditos já voltaram) e o dono é avisado
     if (issueInMessage(message)) { console.error("studio-generate", message); return json({ error: customer ? UNAVAILABLE : message, code: "provider_down" }, 503); }
     // o cliente nunca recebe detalhes de provedor ou do servidor
@@ -346,6 +367,8 @@ Deno.serve(async (req) => {
 const ADMIN_ONLY = new Set(["logo_observe", "ref_observe", "type_read", "type_verify", "type_profile", "train_agent", "train_styles", "logo_train", "thumb_observe", "thumb_train", "layout_observe", "layout_train", "video_analyze", "ad_observe", "ad_train", "festive_train", "brand_observe", "brand_train"]);
 /** Textos com IA: preço fixo menor. Imagens: o preço depende da qualidade. A tabela fica em kreator_settings. */
 const TEXT_ACTIONS = new Set(["studio_agent", "carousel_train", "thumb_ideate", "logo_ideate", "layout_plan", "ad_plan", "ideate", "plan", "train", "brand_brief", "brand_import", "studio_say", "social_caption"]);
+/** textos que o teste grátis não paga: o plano do carrossel e as ideias (os créditos do teste são das imagens) */
+const TRIAL_FREE_TEXT = new Set(["plan", "ideate", "thumb_ideate", "logo_ideate", "ad_plan"]);
 const CUSTOMER_FREE = new Set(["route_brief", "enhance", "read_text", "transcribe", "describe_asset", "logo_inspect", "logo_branding_plan", "layout_analyze", "font_analyze", "studio_art", "studio_concept", "festive_create", "studio_create", "studio_learn", "pattern_create", "pattern_observe", "pattern_finish", "pattern_sample"]);
 /** ação de imagem → tabela, campo do id e tabela "mãe", que guarda a qualidade escolhida */
 const IMAGE_ROWS: Record<string, [string, string, string]> = {
@@ -397,6 +420,33 @@ async function ownTraining(ctx: Ctx, action: string, body: Record<string, unknow
   return out;
 }
 
+// ---------- rodadas grandes de ideias ----------
+const LOGO_BATCH = 6, LOGO_MAX_IDEAS = 12, AD_BATCH = 8, AD_MAX_VERSIONS = 16, SLIDE_BATCH = 12, MAX_SLIDES = 30;
+/** Quantas chamadas de texto uma ação gasta: ideias em lotes cobram um `text` por lote (cada lote é uma chamada de IA). */
+function textUnits(action: string, body: Record<string, unknown>): number {
+  const n = Math.round(Number(body.count));
+  if (!(n > 0) || body.feedback) return 1;
+  if (action === "thumb_ideate") return ideaBatches(Math.min(n, THUMB_MAX_IDEAS));
+  if (action === "logo_ideate") return Math.ceil(Math.min(n, LOGO_MAX_IDEAS) / LOGO_BATCH);
+  if (action === "ad_plan") return Math.ceil(Math.min(n, AD_MAX_VERSIONS) / AD_BATCH);
+  if (action === "plan") return Math.ceil(Math.min(n, MAX_SLIDES) / SLIDE_BATCH);
+  return 1;
+}
+/** Divide `count` em lotes de até `batch`, roda um por vez em paralelo e devolve os que deram certo (falhou demais = erro, e o crédito volta). */
+async function inLots<T extends Record<string, unknown>>(count: number, batch: number, listKey: string, run: (n: number, k: number, lots: number) => Promise<T>): Promise<T[]> {
+  const lots = Math.max(1, Math.ceil(count / batch));
+  const sizes = Array.from({ length: lots }, (_, i) => Math.floor(count / lots) + (i < count % lots ? 1 : 0));
+  const settled = await Promise.allSettled(sizes.map((n, k) => run(n, k, lots)));
+  const ok = settled.flatMap((x) => (x.status === "fulfilled" ? [x.value] : []));
+  const got = ok.reduce((sum, x) => sum + (Array.isArray(x[listKey]) ? (x[listKey] as unknown[]).length : 0), 0);
+  if (!ok.length || got < Math.ceil(count * 0.6)) {
+    const bad = settled.find((x) => x.status === "rejected") as PromiseRejectedResult | undefined;
+    throw bad?.reason instanceof Error ? bad.reason : new Fail("A IA não devolveu ideias suficientes. Tente de novo.", 502);
+  }
+  return ok;
+}
+const lotNote = (k: number, lots: number, hints: string[]) => (lots > 1 ? `\n\n# LOTE ${k + 1} DE ${lots}\nOutros lotes escrevem as demais ideias ao mesmo tempo. Para não repetir, neste lote comece por: ${[0, 1, 2].map((j) => hints[(k * 2 + j) % hints.length]).join(", ")}; use cenários, composições e paletas diferentes do óbvio.` : "");
+
 async function customerCall(ctx: Ctx, action: string, body: Record<string, unknown>) {
   if (OWN_TRAINING.has(action)) return await ownTraining(ctx, action, body);
   if (ADMIN_ONLY.has(action)) throw new Fail("O treinamento das ferramentas é exclusivo dos administradores do Kriar AI.", 403, "admin_only");
@@ -424,13 +474,19 @@ async function customerCall(ctx: Ctx, action: string, body: Record<string, unkno
   if (isImage || isText) {
     const { data: price, error } = await ctx.admin.rpc("kreator_pricing");
     if (error || !price) throw new Fail(error?.message ?? "Tabela de créditos indisponível.", 500);
-    if (isImage) {
+    if (isText && tier === "trial" && TRIAL_FREE_TEXT.has(action) && textUnits(action, body) > 1) throw new Fail("No teste grátis dá para pedir até 8 ideias de uma vez (12 slides). Escolha um plano para pedir mais de uma vez.", 403, "plan_locked");
+    if (isText && tier === "trial" && TRIAL_FREE_TEXT.has(action)) {
+      // teste grátis: planejar slides e ideias não gasta crédito (custa centavos); os créditos ficam todos para as imagens
+      const { data: ok } = await ctx.admin.rpc("kreator_free_call", { p_user: ctx.userId });
+      if (ok === false) throw new Fail("Muitos pedidos em pouco tempo. Espere alguns minutos e tente de novo.", 429, "slow_down");
+      cost = 0;
+    } else if (isImage) {
       const q = await chargedQuality(ctx, action, body);
       if (q === "4k" && !perms.includes("4k")) throw new Fail(LOCKED["4k"], 403, "plan_locked");
       body.quality = q;
       cost = Number(price[q]);
-    } else cost = Number(price.text);
-    if (!(cost > 0)) throw new Fail("Tabela de créditos inválida.", 500);
+    } else cost = Number(price.text) * textUnits(action, body);
+    if (!(cost > 0) && !(isText && tier === "trial" && TRIAL_FREE_TEXT.has(action))) throw new Fail("Tabela de créditos inválida.", 500);
     if (gift) cost = 0;
   } else if (isImprove) {
     // não gasta crédito, mas custa IA e pesquisa: tem um limite próprio, que só aparece para quem exagera
@@ -449,7 +505,7 @@ async function customerCall(ctx: Ctx, action: string, body: Record<string, unkno
   if (cost > 0) {
     const { data, error } = await ctx.admin.rpc("kreator_spend", { p_user: ctx.userId, p_amount: cost, p_action: action, p_ref: ref });
     if (error) {
-      if (/insufficient_credits/.test(error.message)) throw new Fail("Seus créditos não são suficientes para esta criação. Compre créditos ou escolha um plano para continuar.", 402, "no_credits");
+      if (/insufficient_credits/.test(error.message)) throw new Fail(tier === "trial" ? "Você está no teste grátis e os seus créditos de teste acabaram. Escolha um plano para continuar criando." : "Seus créditos não são suficientes para esta criação. Compre créditos ou escolha um plano para continuar.", 402, "no_credits");
       if (/plan_expired/.test(error.message)) throw new Fail("Seu plano venceu. Renove para voltar a criar.", 402, "plan_expired");
       throw new Fail(error.message, 500);
     }
@@ -571,10 +627,10 @@ async function settings(ctx: Ctx) {
 async function download(ctx: Ctx, path: string): Promise<Ref> {
   // o caminho vem de registros que o cliente edita: só vale se for de uma marca dele (ou do treino base)
   if (ctx.brands && !pathAllowed(String(path ?? ""), ctx.brands)) throw new Fail("Arquivo não permitido.", 403, "path_not_allowed");
-  let { data, error } = await ctx.admin.storage.from("studio").download(path);
-  for (let i = 1; i < 3 && (error || !data); i++) { await new Promise((r) => setTimeout(r, 800 * i)); ({ data, error } = await ctx.admin.storage.from("studio").download(path)); }
+  let { data, error } = await files(ctx.admin, "studio").download(path);
+  for (let i = 1; i < 3 && (error || !data); i++) { await new Promise((r) => setTimeout(r, 800 * i)); ({ data, error } = await files(ctx.admin, "studio").download(path)); }
   if (error || !data) throw new Fail(`Arquivo não encontrado no Storage: ${path} (${error?.message || "sem resposta"})`, 404);
-  const { data: s } = await ctx.admin.storage.from("studio").createSignedUrl(path, 600);
+  const { data: s } = await files(ctx.admin, "studio").createSignedUrl(path, 600);
   return { name: path.split("/").pop() ?? "ref.png", mime: data.type || "image/png", bytes: new Uint8Array(await data.arrayBuffer()), url: s?.signedUrl };
 }
 
@@ -606,7 +662,7 @@ async function festiveRefs(ctx: Ctx, f: { slug: string; year: number }, limit: n
   return { all, picked: [...top, ...rest], baseId: base?.id as string | undefined };
 }
 async function readImage(ctx: Ctx, path: string) {
-  const { data, error } = await ctx.admin.storage.from("studio").download(path);
+  const { data, error } = await files(ctx.admin, "studio").download(path);
   if (error || !data) return null;
   return { type: "image_url", image_url: { url: `data:${data.type || "image/jpeg"};base64,${bytesToB64(new Uint8Array(await data.arrayBuffer()))}`, detail: "low" } };
 }
@@ -643,6 +699,7 @@ async function festiveCreate(ctx: Ctx, body: Record<string, unknown>) {
   const { picked } = await festiveRefs(ctx, f, 8);
   const { data: logos } = await ctx.admin.from("studio_assets").select("id, storage_path, thumb_path, label").eq("brand_id", brand.id).eq("kind", "logo").order("favorite", { ascending: false }).order("created_at").limit(3);
   const marks = ((logos ?? []) as { id: string; storage_path: string; thumb_path: string | null; label: string | null }[]).sort((a, b) => Number(b.id === brand.logo_asset_id) - Number(a.id === brand.logo_asset_id));
+  const idArts = brand.is_base || body.identity === false ? [] : await savedIdentity(ctx, brand.id, 4);
   const { key, model } = await textKey(ctx);
   const parts: unknown[] = [{ type: "text", text: `EMPRESA: ${company}
 Ramo: ${brand.segment ?? "não informado"}
@@ -650,15 +707,17 @@ Cores da marca: ${JSON.stringify(brand.colors ?? []).slice(0, 600)}
 O QUE A PESSOA PEDIU: """${details}"""
 Formato: ${aspect}` }];
   for (const [i, r] of picked.entries()) { const img = await readImage(ctx, r.thumb_path ?? r.storage_path); if (img) parts.push({ type: "text", text: `Referência ${i + 1}:` }, img); }
+  let idSeen = 0;
+  for (const [i, a] of idArts.entries()) { const img = await readImage(ctx, a.path); if (img) { idSeen++; parts.push({ type: "text", text: `Identidade ${i + 1} (arte que a empresa já usa):` }, img); } }
   for (const [i, m] of marks.entries()) { const img = await readImage(ctx, m.thumb_path ?? m.storage_path); if (img) parts.push({ type: "text", text: `Logo da empresa, versão ${i + 1}${m.label ? ` (${m.label})` : ""}:` }, img); }
-  const system = festivePlanSystem({ event: f.name, day: f.day.split("-").reverse().join("/"), manual: manual ?? "Sem manual ainda: use as boas práticas de design para a data, com elementos temáticos de bom gosto.", brandName: company, refs: picked.length, logos: marks.length });
+  const system = festivePlanSystem({ event: f.name, day: f.day.split("-").reverse().join("/"), manual: manual ?? "Sem manual ainda: use as boas práticas de design para a data, com elementos temáticos de bom gosto.", brandName: company, refs: picked.length, logos: marks.length, identity: idSeen });
   const { data } = await chatJson({ key, model, system, parts, timeoutMs: 100_000 });
   const plan = readFestive(data, picked.map((r) => r.id));
   if (!plan) throw new Fail("Não consegui planejar a arte. Tente de novo.", 502);
   const s = await settings(ctx);
   const { data: gen, error } = await ctx.admin.from("studio_generations").insert({
     brand_id: brand.id, created_by: ctx.userId, model_id: s.default_model, kind: "static", aspect, quality, input_mode: "text", input_text: `${f.name}: ${details}`, status: "running",
-    meta: { total: 1, festive: festiveTag(f), festive_name: f.name },
+    meta: { total: 1, festive: festiveTag(f), festive_name: f.name, ...(idSeen ? { pattern: true } : {}) },
   }).select("id").single();
   if (error || !gen) throw new Fail("Não consegui abrir a criação.", 500);
   const logo = marks[Math.min(marks.length, plan.logoIndex) - 1];
@@ -741,18 +800,20 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
       // cada imagem de referência é cobrada como entrada: o padrão são poucas (logo + N favoritas), configurável em studio_settings.refs_per_slide
       const perSlide = (await settings(ctx)).refs_per_slide ?? 3;
       const st = (gen.meta?.style as string | undefined) ?? null;
-      const chosen = selectImageRefs({ pool: all ?? [], ids, style: st, perSlide, logo: logoPlan, idx: img.slide_index, competitor, mainLogoId: brand.logo_asset_id });
+      const chosen = selectImageRefs({ pool: all ?? [], ids, style: st, perSlide, logo: logoPlan, idx: img.slide_index, competitor, mainLogoId: brand.logo_asset_id, pattern: (gen.meta as Record<string, unknown> | null)?.pattern === true });
       // com a ficha do carrossel, as referências de estilo são as que o diretor de arte escolheu PARA ESTE slide, em tamanho cheio
       const wanted = art?.slides.find((s) => s.idx === img.slide_index)?.refs ?? [];
       const handPicked = ids.some((id) => (all ?? []).some((a) => a.id === id && a.kind === "reference"));
       const full = new Set<string>();
       let list: typeof chosen = chosen;
+      // com a identidade do cliente, as referências do cérebro continuam indo (só para o nível de execução); quem manda no layout é a identidade
       if (wanted.length && !handPicked) {
         const { data: extra } = await ctx.admin.from("studio_assets").select("id, brand_id, kind, storage_path, thumb_path, favorite, tags, label, caption, created_at, meta").in("id", wanted).in("brand_id", [brand.id, base?.id ?? brand.id]);
         if (extra?.length) { list = [...chosen.filter((p) => p.role !== "style"), ...extra.map((asset) => ({ asset: asset as (typeof chosen)[number]["asset"], role: "style" as const }))]; extra.forEach((a) => full.add(a.id)); foreign = !brand.is_base && extra.some((a) => a.brand_id !== brand.id); }
       }
       // cada referência é cobrada como entrada: o cliente envia no máximo 10 por imagem
-      const picked = ctx.brands ? list.slice(0, 10) : list;
+      // com a identidade do cliente o limite sobe de 10 para 12 imagens (4 da identidade, até 3 do cérebro, logo, personagens, slide 1 e concorrentes)
+      const picked = ctx.brands ? list.slice(0, list.some((p) => p.role === "pattern") ? 12 : 10) : list;
       hasStyleRefs = picked.some((p) => p.role === "style"); hasCast = picked.some((p) => p.role === "cast" && p.asset.kind === "character");
       if (gen.kind === "carousel" && img.slide_index > 1) {
         const { data: first } = await ctx.admin.from("studio_images").select("storage_path").eq("generation_id", gen.id).eq("slide_index", 1).eq("is_current", true).eq("status", "done").maybeSingle();
@@ -762,7 +823,8 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
       // personagem de carrossel vai só com o rosto recortado: com a foto inteira o gerador repetia a mesma pose em todos os slides
       const face = (a: { kind: string; meta?: unknown }) => (a.kind === "character" && art ? (a.meta as { face_path?: string } | null)?.face_path : undefined);
       const loaded = await Promise.all(picked.map((p) => download(ctx, face(p.asset as { kind: string; meta?: unknown }) ?? ((p.role === "style" && !full.has(p.asset.id)) || p.role === "competitor" ? (p.asset.thumb_path ?? p.asset.storage_path) : p.asset.storage_path))));
-      picked.forEach((p, i) => { refs.push(loaded[i]); attach.push({ role: p.role, label: p.asset.label, kind: p.asset.kind, description: p.asset.caption }); });
+      // SVG, GIF e afins a OpenAI recusa: segue sem esse arquivo (o resto da criação não pode cair por causa dele)
+      picked.forEach((p, i) => { if (!/^image\/(png|jpe?g|webp)$/i.test(loaded[i].mime)) return; refs.push(loaded[i]); attach.push({ role: p.role, label: p.asset.label, kind: p.asset.kind, description: p.asset.caption }); });
     }
 
     let prompt = isEdit
@@ -774,6 +836,10 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
       });
     if (!isEdit && img.prompt && img.prompt.trim() && img.prompt !== img.slide_text && !img.prompt.includes("# TAREFA")) prompt += `\n\nInstrução adicional do usuário: ${img.prompt}`;
     if (art) prompt += `\n\n${artBlock(art, img.slide_index, { hasCast, hasStyleRefs })}`;
+    {
+      const w = clip(String((gen.meta as Record<string, unknown> | null)?.wish ?? ""), 3000), av = clip(String((gen.meta as Record<string, unknown> | null)?.avoid ?? ""), 400);
+      if (!isEdit && (w || av)) prompt += `\n\n## THE USER'S OWN REQUEST (this is image ${img.slide_index} of ${Number(gen.meta?.total ?? 1)}; every element the user asked for that concerns THIS image must be visibly present where they described it; what they asked for the whole set applies here too; interpret it as a professional art director and decide whatever they did not say)\n${w}${av ? `\nAVOID: ${av}` : ""}`;
+    }
     if (!isEdit && foreign) prompt += `\n\n${FOREIGN_IDENTITY}`;
     if (!isEdit && isAgency(brand)) prompt += `\n\n${AGENCY_SKILL}`;
     const sheet = isEdit || !caps.refs ? null : fontSheetRef(body.font_sheet);
@@ -782,8 +848,10 @@ async function generateImage(ctx: Ctx, body: Record<string, unknown>, isEdit: bo
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: gen.aspect, quality: String(body.quality ?? gen.quality), refs, edit });
     const fin = await finalize(raw.bytes, gen.aspect);
     const path = `${brand.id}/${gen.id}/${img.id}.png`;
-    const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+    const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
+    // slides de carrossel/estático também ficam no Supabase: o CRM admin (aprovações) ainda lê esse balde direto, sem passar pelo R2
+    await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true }).catch(() => null);
     await ctx.admin.from("studio_images").update({
       status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 12000),
       usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage),
@@ -808,8 +876,10 @@ async function plan(ctx: Ctx, body: Record<string, unknown>) {
   const { key, model } = await textKey(ctx);
   const brandId = String(body.brand_id ?? "");
   const { data: brand } = await ctx.asCaller.from("studio_brands").select("name, skill_doc, hashtags, cta").eq("id", brandId).single();
-  const sys = planSystem({ brandName: brand?.name ?? "", brandDoc: brand?.skill_doc, kind: String(body.kind ?? "carousel"), count: Number(body.count ?? 0), preset: (body.preset as string) ?? null, cta: brand?.cta, hashtags: brand?.hashtags }) + await typeContext(ctx, brandId, "reference");
-  const out = await chat(key, model, sys, String(body.text ?? ""), true);
+  const sys = planSystem({ brandName: brand?.name ?? "", brandDoc: brand?.skill_doc, kind: String(body.kind ?? "carousel"), count: Math.min(MAX_SLIDES, Number(body.count ?? 0)), preset: (body.preset as string) ?? null, cta: brand?.cta, hashtags: brand?.hashtags }) + await typeContext(ctx, brandId, "reference");
+  const wish = clip(String(body.wish ?? ""), 3000), avoid = clip(String(body.avoid ?? ""), 400);
+  const userText = String(body.text ?? "") + (wish || avoid ? `\n\n# PEDIDO LIVRE DO USUÁRIO PARA ESTA ARTE\n${wish}${avoid ? `\nEVITAR: ${avoid}` : ""}\nUse isto para decidir o que cada slide mostra e escreva em \"visual\" de cada slide o que se aplica a ele (o que ele pediu para um slide específico vai nesse slide; o que vale para todos vai em todos).` : "");
+  const out = await chat(key, model, sys, userText, true);
   const parsed = JSON.parse(out);
   return { ok: true, slides: parsed.slides ?? [], caption: parsed.caption ?? "", hashtags: parsed.hashtags ?? [] };
 }
@@ -1015,7 +1085,7 @@ async function describeAsset(ctx: Ctx, body: Record<string, unknown>) {
       const crop = await cropFace(ref.bytes, box);
       if (crop) {
         const path = `${a.brand_id}/${a.id}/face.png`;
-        const up = await ctx.admin.storage.from("studio").upload(path, crop, { contentType: "image/png", upsert: true });
+        const up = await files(ctx.admin, "studio").upload(path, crop, { contentType: "image/png", upsert: true });
         if (!up.error) { meta.face_path = path; meta.face_box = box; face = true; }
       }
     }
@@ -1153,16 +1223,17 @@ async function logoIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const { project, brand, base } = await projectCtx(ctx, String(body.project_id ?? ""));
   const form = sanitizeForm(project.form);
   if (form.company.length < 2) throw new Fail("Informe o nome da empresa.");
-  const count = Math.max(1, Math.min(6, Number(body.count) || form.count || 4));
-  const inputs = ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 4);
+  const count = Math.max(1, Math.min(LOGO_MAX_IDEAS, Number(body.count) || form.count || 4));
+  const own = ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 8);
+  const inputs = [...own, ...(brand.is_base || !followsIdentity(project.form) ? [] : await savedIdentity(ctx, brand.id, 3))];
   const imgs: unknown[] = [];
   for (const i of inputs) { try { imgs.push(imgPart(await download(ctx, i.path))); } catch { /* arquivo sumiu */ } }
   const refine = body.feedback ? { previous: body.previous ?? {}, feedback: String(body.feedback) } : null;
   const niche = nicheFor(form.segment, `${form.company} ${form.offer}`), words = `${form.segment} ${form.offer} ${form.company}`;
   const learnedType = await typeContext(ctx, brand.id, "logo_ref", [niche]);
   const categories = await categoryContext(ctx, brand.id, "logo_ref", niche, words);
-  const sys = logoIdeateSystem({ baseDoc: base?.logo_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.logo_skill_doc, extra: noteOf(s, "logo_rules"), count }) + categories + (learnedType ? `${learnedType}\nNo campo "typography" de cada conceito escreva primeiro o nome da fonte (ex.: "Fonte Manrope 700, ...").` : "");
-  const userText = logoIdeateUser({ form, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine, count, usedConcepts: Array.isArray(body.used) ? (body.used as unknown[]).map(String).slice(0, 16) : [] });
+  const sysFor = (n: number) => logoIdeateSystem({ baseDoc: base?.logo_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.logo_skill_doc, extra: noteOf(s, "logo_rules"), count: n }) + categories + (learnedType ? `${learnedType}\nNo campo "typography" de cada conceito escreva primeiro o nome da fonte (ex.: "Fonte Manrope 700, ...").` : "");
+  const userFor = (n: number) => logoIdeateUser({ form, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine, count: n, usedConcepts: Array.isArray(body.used) ? (body.used as unknown[]).map(String).slice(0, 16) : [] });
   // referências visuais do treino: a IA VÊ logos reais (variadas, sem repetir as usadas há pouco) e escolhe o que emular em cada conceito
   const { data: pool } = await ctx.admin.from("studio_assets").select("id, favorite, storage_path, thumb_path, meta").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "logo_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(600);
   const { data: recentV } = await ctx.admin.from("logo_versions").select("concept").eq("brand_id", brand.id).order("created_at", { ascending: false }).limit(16);
@@ -1173,9 +1244,13 @@ async function logoIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const dl = await Promise.all(cands.map(async (a) => { try { return await download(ctx, a.thumb_path ?? a.storage_path); } catch { return null; } }));
   const candParts: unknown[] = [];
   cands.forEach((a, i) => { if (dl[i]) candParts.push({ type: "text", text: `REF ${i + 1}` }, imgPart(dl[i]!, "auto")); });
-  const content = [{ type: "text", text: userText + (candParts.length ? `\n\n# REFERÊNCIAS VISUAIS: ${candParts.length / 2} logos REAIS do treino do usuário aparecem a seguir, numeradas (REF 1…). Você está VENDO as imagens: escolha por conceito o que emular em "refs". As imagens anexadas pelo usuário (se houver) vêm antes.` : "") }, ...imgs, ...candParts];
-  const out = await chat(key, model, sys, content, true);
-  let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  const refsNote = candParts.length ? `\n\n# REFERÊNCIAS VISUAIS: ${candParts.length / 2} logos REAIS do treino do usuário aparecem a seguir, numeradas (REF 1…). Você está VENDO as imagens: escolha por conceito o que emular em "refs". As imagens anexadas pelo usuário (se houver) vêm antes.` : "";
+  const TERRITORIES = ["símbolo abstrato", "monograma", "mascote", "só tipografia", "emblema", "símbolo literal estilizado"];
+  const okLots = await inLots(refine ? Math.min(count, LOGO_BATCH) : count, LOGO_BATCH, "concepts", async (n, k, lots) => {
+    const out = await chat(key, model, sysFor(n), [{ type: "text", text: userFor(n) + refsNote + lotNote(k, lots, TERRITORIES) }, ...imgs, ...candParts], true);
+    try { return JSON.parse(out) as Record<string, unknown>; } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  });
+  const parsed = { ...okLots[0], concepts: okLots.flatMap((x) => (Array.isArray(x.concepts) ? x.concepts : [])) };
   const r = sanitizeConcepts(parsed, count, form, cands.length);
   if (!r.concepts.length) throw new Fail("A IA não devolveu conceitos. Tente de novo com mais detalhes.", 502);
   const concepts = r.concepts.map((c, i) => {
@@ -1192,6 +1267,17 @@ async function logoRollup(ctx: Ctx, projectId: string) {
   if ((vs ?? []).some((v) => v.status === "queued" || v.status === "running")) return;
   const { data: p } = await ctx.admin.from("logo_projects").select("approved_version_id").eq("id", projectId).single();
   await ctx.admin.from("logo_projects").update({ status: p?.approved_version_id ? "approved" : (vs ?? []).some((v) => v.status === "done") ? "ready" : "draft" }).eq("id", projectId);
+}
+
+/** O cliente salvou artes como a identidade visual dele (passo Identidade)? Por padrão toda ferramenta segue; "criar do zero" grava identity:false no pedido. */
+const followsIdentity = (form: unknown) => (form as { identity?: unknown } | null)?.identity !== false;
+/** Artes salvas como identidade visual da empresa, prontas para anexar. `offset` faz o rodízio entre versões, para todas aparecerem. */
+async function savedIdentity(ctx: Ctx, brandId: string, max: number, offset = 0): Promise<{ id: string; path: string; mime: string; role: "identity"; note: string }[]> {
+  if (max <= 0) return [];
+  const { data } = await ctx.admin.from("studio_assets").select("id, storage_path, mime_type, favorite, created_at").eq("brand_id", brandId).eq("kind", "reference").contains("meta", { pattern: true }).order("favorite", { ascending: false }).order("created_at", { ascending: true }).limit(40);
+  const list = (data ?? []).filter((a) => /^image\/(png|jpe?g|webp)$/i.test(String(a.mime_type ?? "")));
+  const n = Math.min(max, list.length);
+  return Array.from({ length: n }, (_, k) => list[(Math.max(0, offset) * n + k) % list.length]).map((a) => ({ id: a.id as string, path: a.storage_path as string, mime: String(a.mime_type), role: "identity" as const, note: "padrão salvo da empresa" }));
 }
 
 async function pickImageModel(ctx: Ctx, wanted: unknown, fallback: unknown) {
@@ -1236,8 +1322,9 @@ async function logoImage(ctx: Ctx, body: Record<string, unknown>) {
         }
         for (const a of picks.slice(0, 3)) { refs.push(await download(ctx, a.storage_path)); attach.push({ role: "style", note: a.take }); }
       }
-      const inputs = ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 4);
-      for (const i of inputs) { try { refs.push(await download(ctx, i.path)); attach.push({ role: (["competitor", "attempt", "inspiration"].includes(i.role) ? i.role : "inspiration") as LogoAttach["role"], note: i.note }); } catch { /* arquivo sumiu */ } }
+      const inputs = [...((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 8), ...(brand.is_base || !followsIdentity(project.form) ? [] : await savedIdentity(ctx, brand.id, 3, Number((ver.concept as { index?: number } | null)?.index ?? ver.number ?? 1) - 1))];
+      // as marcadas "evitar" não vão para o gerador (ele tenderia a copiá-las): quem as viu foi a ideação
+      for (const i of inputs.filter((x) => x.role !== "avoid")) { try { refs.push(await download(ctx, i.path)); attach.push({ role: (["competitor", "attempt", "inspiration", "identity", "keep"].includes(i.role) ? i.role : "inspiration") as LogoAttach["role"], note: i.note }); } catch { /* arquivo sumiu */ } }
     }
     // o cérebro continua valendo por trás; o treino da empresa entra por cima dele
     const brain = (base?.logo_analysis ?? null) as LogoAnalysis | null, mine = (brand.is_base ? null : brand.logo_analysis ?? null) as LogoAnalysis | null;
@@ -1253,7 +1340,7 @@ async function logoImage(ctx: Ctx, body: Record<string, unknown>) {
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt: sheet ? prompt + SHEET_NOTE : prompt, aspect: "1:1", quality: String(body.quality ?? project.quality ?? "medium"), refs });
     const fin = await finalize(raw.bytes, "1:1", { flatten: true });
     const path = `${brand.id}/logos/${project.id}/${ver.id}.png`;
-    const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+    const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
     await ctx.admin.from("logo_versions").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 12000), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage) }).eq("id", id);
     await logoRollup(ctx, project.id);
@@ -1328,7 +1415,7 @@ async function signedViews<T extends { id: string; storage_path: string; meta?: 
   let why = "";
   for (const asset of list) {
     for (let i = 0; i < 3; i++) {
-      const { data, error } = await ctx.admin.storage.from("studio").createSignedUrl(asset.storage_path, 900);
+      const { data, error } = await files(ctx.admin, "studio").createSignedUrl(asset.storage_path, 900);
       if (data?.signedUrl) { out.push({ asset, part: { type: "image_url", image_url: { url: data.signedUrl, detail: "high" } } }); break; }
       why = `${asset.storage_path}: ${error?.message || "sem resposta do armazenamento"}`;
       if (i === 2) console.warn("imagem não abriu", why);
@@ -1503,7 +1590,7 @@ async function logoBrandingImage(ctx: Ctx, body: Record<string, unknown>) {
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: row.aspect, quality: String(body.quality ?? project.quality ?? "medium"), refs: [...(photo ? [photo, logoRef] : [logoRef]), ...examples] });
     const fin = await finalize(raw.bytes, row.aspect);
     const path = `${brand.id}/logos/${project.id}/branding/${row.id}-${Date.now().toString(36)}.png`;
-    const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+    const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
     await ctx.admin.from("logo_brandings").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 12000), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage), feedback: null }).eq("id", id);
     return { ok: true, path };
@@ -1632,15 +1719,16 @@ async function thumbIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const house = companyFonts(brand);
   if (house.title && !form.dir?.text_font) form.dir = { ...(form.dir ?? {}), text_font: house.title } as typeof form.dir;
   if (form.brief.trim().length < 15 && form.title.trim().length < 4) throw new Fail("Explique sobre o que é o vídeo (ou escreva o título).");
-  const count = Math.max(1, Math.min(8, Number(body.count) || form.count || 6));
-  const inputs = ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 4);
+  const count = Math.max(1, Math.min(THUMB_MAX_IDEAS, Number(body.count) || form.count || 6));
+  const own = ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 8);
+  const inputs = [...own, ...(brand.is_base || !followsIdentity(project.form) ? [] : await savedIdentity(ctx, brand.id, Math.max(0, 3 - own.filter((x) => x.role === "identity").length)))];
   const imgs: unknown[] = [];
   for (const i of inputs) { try { imgs.push(imgPart(await download(ctx, i.path))); } catch { /* arquivo sumiu */ } }
   const refine = body.feedback ? { previous: body.previous ?? {}, feedback: String(body.feedback) } : null;
   const fonts: Record<string, FontProfile> = { ...((base?.thumb_analysis as ThumbAnalysis | null)?.fonts ?? {}) };
   for (const [k, v] of Object.entries((brand.thumb_analysis as ThumbAnalysis | null)?.fonts ?? {})) if (hasLearned({ [k]: v }, k) || !fonts[k]) fonts[k] = v;
   const learnedType = await typeContext(ctx, brand.id, "thumb_ref", form.categories);
-  const sys = thumbIdeateSystem({ baseDoc: base?.thumb_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.thumb_skill_doc, extra: noteOf(s, "thumb_rules"), count, categories: form.categories, fonts }) + learnedType;
+  const sysFor = (n: number) => thumbIdeateSystem({ baseDoc: base?.thumb_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.thumb_skill_doc, extra: noteOf(s, "thumb_rules"), count: n, categories: form.categories, fonts }) + learnedType;
   const isCat = (t: string) => THUMB_CATEGORIES.some((c) => c.id === t);
   const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [brand.id, base?.id ?? brand.id]).eq("kind", "thumb_ref").not("meta", "is", null).order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(500);
   const items = (pool ?? []).map((a) => ({ id: a.id as string, tags: ((a.tags ?? []) as string[]).filter(isCat), favorite: !!a.favorite, obs: a.meta as ThumbObs, storage_path: a.storage_path as string, thumb_path: a.thumb_path as string | null }));
@@ -1660,9 +1748,12 @@ async function thumbIdeate(ctx: Ctx, body: Record<string, unknown>) {
   const userText = thumbIdeateUser({ form, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine, used: Array.isArray(body.used) ? (body.used as unknown[]).map(String).slice(0, 16) : [], exemplars,
     recent: recentBlock(recent.map((c) => ({ colors: c.colors, font: c.text?.font_hint, skeleton: c.skeleton, headline: c.text?.headline }))),
     candidates: `# REFERÊNCIAS VISUAIS: ${candParts.length / 2} thumbnails REAIS do treino do usuário aparecem a seguir, numeradas (REF 1…). Você está VENDO as imagens: use-as para escolher o que emular em cada conceito (campo "refs") e para derivar paleta, luz e letras. As imagens anexas pelo usuário (se houver) vêm antes.` });
-  const content = [{ type: "text", text: userText }, ...imgs, ...candParts];
-  const out = await chat(key, model, sys, content, true);
-  let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  const ANGLES = ["rosto+prova", "cenário+ameaça", "conceito simbólico", "contraste/multidão", "curiosity gap"];
+  const okLots = await inLots(body.feedback ? Math.min(count, IDEA_BATCH) : count, IDEA_BATCH, "concepts", async (n, k, lots) => {
+    const out = await chat(key, model, sysFor(n), [{ type: "text", text: userText + lotNote(k, lots, ANGLES) }, ...imgs, ...candParts], true);
+    try { return JSON.parse(out) as Record<string, unknown>; } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  });
+  const parsed = { analysis: String(okLots[0]?.analysis ?? ""), concepts: okLots.flatMap((x) => (Array.isArray(x.concepts) ? x.concepts : [])) };
   const r = sanitizeThumbConcepts(parsed, count, form, cands.length, fonts);
   if (!r.concepts.length) throw new Fail("A IA não devolveu conceitos. Tente de novo com mais detalhes.", 502);
   // converte "REF n" em ids reais; sem escolha, usa as 3 primeiras candidatas diferentes entre conceitos
@@ -1731,7 +1822,13 @@ async function thumbImage(ctx: Ctx, body: Record<string, unknown>) {
         const spec = String(body.specimen_path ?? "");
         if (spec && concept.text?.mode === "short") { try { refs.push(await download(ctx, spec)); attach.push({ role: "type" }); } catch { /* sem amostra */ } }
       }
-      for (const i of ((project.inputs ?? []) as { path: string; role: string; note?: string }[]).slice(0, 2)) { try { refs.push(await download(ctx, i.path)); attach.push({ role: (["competitor", "inspiration", "own"].includes(i.role) ? i.role : "inspiration") as ThumbAttach["role"] }); } catch { /* arquivo sumiu */ } }
+      const own = (project.inputs ?? []) as { path: string; role: string; note?: string }[];
+      // identidade salva da empresa (rodízio entre as versões); a que o cliente enviou nesta criação tem prioridade
+      const ins = [...own, ...(brand.is_base || !followsIdentity(project.form) ? [] : await savedIdentity(ctx, brand.id, Math.max(0, 3 - own.filter((x) => x.role === "identity").length), Number(concept.index ?? ver.number ?? 1) - 1))];
+      // a identidade do cliente vai sempre (até 3 artes); os elementos "usar na arte" também (até 3); as outras referências seguem limitadas a 2.
+      // As marcadas "evitar" NÃO vão para o gerador de imagem (ele tenderia a copiá-las): quem as viu foi a ideação, que escreveu o que evitar.
+      const order = [...ins.filter((x) => x.role === "identity").slice(0, 3), ...ins.filter((x) => x.role === "use").slice(0, 3), ...ins.filter((x) => !["identity", "use", "avoid"].includes(x.role)).slice(0, 2)];
+      for (const i of order) { try { refs.push(await download(ctx, i.path)); attach.push({ role: (["competitor", "inspiration", "own", "identity", "use"].includes(i.role) ? i.role : "inspiration") as ThumbAttach["role"], note: i.role === "use" ? i.note ?? null : undefined }); } catch { /* arquivo sumiu */ } }
     }
     // o cérebro vale sempre; o treino da empresa soma por cima e decide só o que for de estilo dela
     const cats = concept.category ? [concept.category] : [];
@@ -1747,7 +1844,7 @@ async function thumbImage(ctx: Ctx, body: Record<string, unknown>) {
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: "16:9", quality: String(body.quality ?? project.quality ?? "medium"), refs });
     const fin = await finalize(raw.bytes, "16:9");
     const path = `${brand.id}/thumbs/${project.id}/${ver.id}.png`;
-    const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+    const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
     await ctx.admin.from("thumb_versions").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 30000), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage) }).eq("id", id);
     await thumbRollup(ctx, project.id);
@@ -1858,7 +1955,7 @@ async function layoutPlanAction(ctx: Ctx, body: Record<string, unknown>) {
   if (form.business.trim().length < 2) throw new Fail("Informe o nome do negócio.");
   const house = companyFonts(brand);
   form.font_heading ||= house.title; form.font_body ||= house.body;
-  const inputs = ((project.inputs ?? []) as LayoutInput[]).filter((i) => i.role !== "current").slice(0, 3);
+  const inputs = [...((project.inputs ?? []) as LayoutInput[]).filter((i) => i.role !== "current").slice(0, 6), ...(brand.is_base || !followsIdentity(project.form) ? [] : (await savedIdentity(ctx, brand.id, 3)) as unknown as LayoutInput[])];
   const imgs: unknown[] = [];
   for (const i of inputs) { try { imgs.push(imgPart(await download(ctx, i.path), "auto")); } catch { /* arquivo sumiu */ } }
   const sites = await siteTexts(form.urls);
@@ -1868,7 +1965,7 @@ async function layoutPlanAction(ctx: Ctx, body: Record<string, unknown>) {
   const refine = body.feedback ? { previous: body.previous ?? project.plan ?? {}, feedback: String(body.feedback) } : null;
   const learnedType = await typeContext(ctx, brand.id, "site_ref", form.categories);
   const sys = layoutPlanSystem({ baseDoc: base?.layout_skill_doc ?? null, brandDoc: brand.is_base ? null : brand.layout_skill_doc, extra: noteOf(s, "layout_rules"), categories: form.categories, exemplars: [exemplars, layoutFontsBlock((pool ?? []).map((x) => ({ obs: x.observation as LayoutObs, tags: ((x.categories ?? []) as string[]).filter(isCat) })), form.categories, (id) => LAYOUT_CATEGORIES.find((c) => c.id === id)?.label ?? id)].filter(Boolean).join(NL2) }) + learnedType;
-  const userText = layoutPlanUser({ form, analysis: project.analysis as LayoutSiteAnalysis | null, sites, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine });
+  const userText = layoutPlanUser({ form, analysis: project.analysis as LayoutSiteAnalysis | null, sites, inputs: inputs.map((i) => ({ role: i.role, note: i.note })), refine }) + (form.wish ? `\n\n# REGRA DO PEDIDO LIVRE\n${wishRule({ what: "o site", tags: "IMAGENS ETIQUETADAS (lista de imagens anexas): site atual = fonte do conteúdo real; identidade = siga a paleta, a tipografia e o estilo; concorrente = faça DIFERENTE; inspiração = absorva a sensação; EVITAR = nada daquela imagem (estrutura, estilo, cores) e escreva no plano, em uma frase, o que fugir dela. " })}` : "");
   const out = await chat(key, model, sys, imgs.length ? [{ type: "text", text: userText }, ...imgs] : userText, true);
   let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu um plano fora do formato. Tente de novo.", 502); }
   const planOut = sanitizeLayoutPlan(parsed, form);
@@ -1908,6 +2005,10 @@ async function layoutImage(ctx: Ctx, body: Record<string, unknown>) {
     }
     const { data: cur } = await ctx.admin.from("layout_sections").select("id, kind, section_key, position, storage_path, status, is_current").eq("project_id", project.id).eq("is_current", true).eq("status", "done").order("position", { ascending: true });
     if (canRef) {
+      // identidade salva da empresa: entra no guia de estilo e na primeira seção; as demais seções herdam dela pelo guia aprovado
+      if (!row.parent_id && !brand.is_base && followsIdentity(project.form) && (row.kind === "system" || (isSection && !(cur ?? []).some((c) => c.kind === "section" && c.id !== row.id && c.storage_path)))) {
+        for (const s of await savedIdentity(ctx, brand.id, 3)) { try { refs.push(await download(ctx, s.path)); attach.push({ role: "identity" }); } catch { /* arquivo sumiu */ } }
+      }
       if (row.kind === "system" && body.specimen_path) { try { refs.push(await download(ctx, String(body.specimen_path))); attach.push({ role: "type" }); } catch { /* sem amostra */ } }
       if (isSection || row.kind === "mascot") { const sys = (cur ?? []).find((c) => c.kind === "system" && c.storage_path); if (sys) { refs.push(await download(ctx, sys.storage_path!)); attach.push({ role: "system" }); } }
       const concept0 = (row.concept ?? {}) as Record<string, unknown>;
@@ -1946,7 +2047,7 @@ async function layoutImage(ctx: Ctx, body: Record<string, unknown>) {
             if (a?.[0]) { refs.push(await download(ctx, a[0].storage_path)); attach.push({ role: "style", note: `seção "${row.name}" de um site de referência` }); }
           }
         }
-        if (row.section_key === "hero") for (const i of ((project.inputs ?? []) as LayoutInput[]).filter((x) => x.role !== "current").slice(0, 2)) { try { refs.push(await download(ctx, i.path)); attach.push({ role: i.role === "competitor" ? "competitor" : "inspiration" }); } catch { /* arquivo sumiu */ } }
+        if (row.section_key === "hero") for (const i of ((project.inputs ?? []) as LayoutInput[]).filter((x) => x.role !== "current" && x.role !== "avoid").slice(0, 3)) { try { refs.push(await download(ctx, i.path)); attach.push({ role: i.role === "competitor" ? "competitor" : i.role === "identity" ? "identity" : "inspiration" }); } catch { /* arquivo sumiu */ } }
       }
     }
     const cats = plan.category ? [plan.category] : [];
@@ -1967,7 +2068,7 @@ async function layoutImage(ctx: Ctx, body: Record<string, unknown>) {
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect, quality: String(body.quality ?? project.quality ?? "medium"), refs });
     const fin = await finalize(raw.bytes, aspect);
     const path = `${brand.id}/layouts/${project.id}/${row.id}.png`;
-    const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+    const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
     await ctx.admin.from("layout_sections").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 30000), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage) }).eq("id", id);
     await layoutRollup(ctx, project.id);
@@ -2035,14 +2136,22 @@ async function adProjectCtx(ctx: Ctx, projectId: string) {
 }
 
 /** Briefing, logo, fotos, documentos, site e pesquisa → versões do anúncio (cada uma testa uma ideia) */
+/** fotos do pedido + a identidade salva da empresa (a que o cliente enviou agora tem prioridade) */
+async function adInputsWithIdentity(ctx: Ctx, brand: { id: string; is_base?: boolean }, project: { inputs?: unknown; form?: unknown }, offset = 0): Promise<AdInput[]> {
+  const inputs = sanitizeAdInputs(project.inputs);
+  if (brand.is_base || !followsIdentity(project.form)) return inputs;
+  const saved = await savedIdentity(ctx, brand.id, Math.max(0, 4 - inputs.filter((i) => i.role === "identity").length), offset);
+  return [...inputs, ...saved.map((s) => ({ path: s.path, name: "identidade", role: "identity", label: "padrão salvo da empresa", mime: s.mime }))];
+}
+
 async function adPlan(ctx: Ctx, body: Record<string, unknown>) {
   const { key, model } = await textKey(ctx);
   const s = await settings(ctx);
   const { project, brand, base } = await adProjectCtx(ctx, String(body.project_id ?? ""));
   const form = sanitizeAdForm(project.form);
   if (form.company.length < 2) throw new Fail("Informe o nome da empresa.");
-  const count = Math.max(1, Math.min(8, Math.round(Number(body.count)) || form.count));
-  const inputs = sanitizeAdInputs(project.inputs);
+  const count = Math.max(1, Math.min(AD_MAX_VERSIONS, Math.round(Number(body.count)) || form.count));
+  const inputs = await adInputsWithIdentity(ctx, brand, project);
   const niche = nicheOfAd(form);
 
   const logo = inputs.find((i) => i.role === "logo");
@@ -2084,20 +2193,25 @@ async function adPlan(ctx: Ctx, body: Record<string, unknown>) {
   cands.forEach((a, i) => { if (candImgs[i]) parts.push({ type: "text", text: `REF ${i + 1}${a.obs?.summary ? `: ${a.obs.summary}` : ""}` }, imgPart(candImgs[i]!, "low")); });
 
   const used = (Array.isArray(body.used) ? (body.used as unknown[]).map((x) => clip(String(x), 160)) : []).slice(0, 24);
-  const sys = adPlanSystem({ baseDoc: base?.ad_skill_doc, brandDoc: brand.is_base ? null : brand.ad_skill_doc, extra: noteOf(s, "ad_rules"), count, niche, codes: form.codes });
+  const sysFor = (n: number) => adPlanSystem({ baseDoc: base?.ad_skill_doc, brandDoc: brand.is_base ? null : brand.ad_skill_doc, extra: noteOf(s, "ad_rules"), count: n, niche, codes: form.codes });
   const user = adPlanUser({ form, photos: photos.map((p, i) => ({ n: i + 1, role: p.role, label: p.label ?? "" })), site: research.site, research: research.text, used, feedback: body.feedback ? clip(String(body.feedback), 1200) : null, refs: cands.length, docs, hasLogo });
   const house = companyFonts(brand);
   const houseLine = house.title || house.body ? `\n\n# FONTES CADASTRADAS DA EMPRESA (use-as em "type", a menos que o pedido peça outra): títulos ${house.title || "a critério"}; texto ${house.body || "a critério"}` : "";
   const learnedType = await typeContext(ctx, brand.id, "ad_ref", [niche]);
   const content = [{ type: "text", text: user + houseLine + learnedType + (texts.length ? `\n\n# CONTEÚDO DOS DOCUMENTOS\n${texts.join("\n\n")}` : "") }, ...parts];
-  const out = await chat(key, model, sys, content, true);
-  let parsed: unknown; try { parsed = JSON.parse(out); } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  const ANGLES = ["oferta direta", "prova e confiança", "urgência", "benefício principal", "antes e depois", "pessoa em destaque", "produto em destaque"];
+  const okLots = await inLots(body.feedback ? Math.min(count, AD_BATCH) : count, AD_BATCH, "concepts", async (n, k, lots) => {
+    const first = content[0] as { type: string; text: string };
+    const out = await chat(key, model, sysFor(n), [{ ...first, text: first.text + lotNote(k, lots, ANGLES) }, ...content.slice(1)], true);
+    try { return JSON.parse(out) as Record<string, unknown>; } catch { throw new Fail("A IA devolveu uma resposta fora do formato. Tente de novo.", 502); }
+  });
+  const parsed = { ...okLots[0], concepts: okLots.flatMap((x) => (Array.isArray(x.concepts) ? x.concepts : [])), competitors: [...new Set(okLots.flatMap((x) => (Array.isArray(x.competitors) ? x.competitors : [])))] };
   const r = sanitizeAdConcepts(parsed, { count, form, photos: photos.length, refs: cands.length, strictNumbers: !inputs.some((i) => i.role === "doc"), extraText: used.join(" ") + " " + String(body.feedback ?? ""), fonts: house });
   if (!r.concepts.length) throw new Fail("A IA não devolveu versões. Tente de novo com mais detalhes.", 502);
   // o cliente disse no texto que o anexo é de um concorrente: o papel muda e a imagem sai do que vai para o gerador
   const said = mentionsRival(form.request, ...photos.map((p) => p.label ?? ""), String(body.feedback ?? ""));
   const found = said ? rivalNumbers(parsed, photos.length) : [];
-  const rivals = new Set(photos.map((p, i) => (p.role === "competitor" || found.includes(i + 1) ? i + 1 : 0)).filter(Boolean));
+  const rivals = new Set(photos.map((p, i) => (p.role === "competitor" || p.role === "avoid" || found.includes(i + 1) ? i + 1 : 0)).filter(Boolean));
   if (found.length) {
     const paths = new Set(found.map((n) => photos[n - 1].path));
     await ctx.admin.from("ad_projects").update({ inputs: inputs.map((x) => (paths.has(x.path) ? { ...x, role: "competitor" } : x)) }).eq("id", project.id);
@@ -2128,7 +2242,7 @@ async function adImage(ctx: Ctx, body: Record<string, unknown>) {
     const model = await pickImageModel(ctx, body.model_id, project.model_id);
     const { key, baseUrl } = await providerKey(ctx, model.provider);
     const form = sanitizeAdForm(project.form);
-    const inputs = sanitizeAdInputs(project.inputs);
+    const inputs = await adInputsWithIdentity(ctx, brand, project, Number(ver.number ?? 1) - 1);
     const concept = (ver.concept ?? {}) as AdConcept;
     concept.photos ??= []; concept.codes ??= []; concept.bullets ??= []; concept.footer ??= []; concept.elements ??= [];
     concept.price ??= { from: "", to: "", label: "", note: "" }; concept.palette ??= { bg: "", primary: "", accent: "", text: "" }; concept.type ??= { headline: "", body: "", treatment: "" };
@@ -2157,7 +2271,7 @@ async function adImage(ctx: Ctx, body: Record<string, unknown>) {
       let chosen: AdInput[] = pickModelImages(inputs, concept, draft);
       if (mode === "refine") chosen = chosen.filter((i) => i.role === "logo" || i.role === "partner");
       if (mode === "format") chosen = [...chosen.filter((i) => i.role === "logo" || i.role === "partner"), ...chosen.filter((i) => i.role === "product").slice(0, 2)];
-      for (const i of chosen) await add(i.path, { role: (["logo", "partner", "product", "person", "place", "style"].includes(i.role) ? i.role : "other") as AdAttach["role"], label: i.label });
+      for (const i of chosen) await add(i.path, { role: (["logo", "partner", "product", "person", "place", "identity", "style"].includes(i.role) ? i.role : "other") as AdAttach["role"], label: i.label });
       // amostra das letras desenhada no navegador com a fonte de verdade: o gerador copia o desenho em vez de adivinhar pelo nome
       const sheet = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.font_sheet ?? ""));
       if (sheet && sheet[2].length < 2_500_000) {
@@ -2193,7 +2307,7 @@ async function adImage(ctx: Ctx, body: Record<string, unknown>) {
     const raw = await runProvider({ provider: model.provider, apiModel: model.api_model, key, baseUrl, prompt, aspect: format, quality: draft ? "low" : String(ver.quality ?? "high"), refs, mask, small: draft });
     const fin = await finalize(raw.bytes, format);
     const path = `${brand.id}/ads/${project.id}/${ver.id}.png`;
-    const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+    const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
     await ctx.admin.from("ad_versions").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 30000), attached: attach.map((a) => a.role), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage) }).eq("id", id);
     await adRollup(ctx, project.id);
@@ -2364,13 +2478,13 @@ async function studioCreate(ctx: Ctx, body: Record<string, unknown>) {
     if (!path.startsWith(`${brandId}/`) || /(\.\.|\/\/|%|\\)/.test(path)) return;
     const ext = (/\.(png|jpe?g|webp)$/i.exec(path)?.[1] ?? "png").toLowerCase();
     const to = `${brandId}/studios/${id}/r/${++n}.${ext}`;
-    const { error } = await ctx.admin.storage.from("studio").copy(path, to);
+    const { error } = await files(ctx.admin, "studio").copy(path, to);
     if (!error) refs.push({ path: to, role, ...(label ? { label: label.slice(0, 80) } : {}) });
   };
   for (const f of src.files.filter((x) => /\.(png|jpe?g|webp)$/i.test(x.path)).slice(0, 10)) await copy(f.path, f.role, f.label);
   for (const a of chosen) await copy(a.path, "art");
   const arts = refs.filter((r) => r.role === "art");
-  if (!arts.length) { if (refs.length) await ctx.admin.storage.from("studio").remove(refs.map((r) => r.path)); throw new Fail("Não consegui guardar as artes. Tente de novo.", 500); }
+  if (!arts.length) { if (refs.length) await files(ctx.admin, "studio").remove(refs.map((r) => r.path)); throw new Fail("Não consegui guardar as artes. Tente de novo.", 500); }
 
   const baseName = asked || src.name || "Projeto";
   const data: Row = source === "static" || source === "carousel" ? { ...src.data, colors: src.brand.colors } : src.data;
@@ -2386,7 +2500,7 @@ async function studioCreate(ctx: Ctx, body: Record<string, unknown>) {
     kind, format: sanitizeChoice(kind, chosen[0]?.format ?? src.format, 1).format, model_id: src.modelId,
   } });
   if (error) {
-    await ctx.admin.storage.from("studio").remove(refs.map((r) => r.path));
+    await files(ctx.admin, "studio").remove(refs.map((r) => r.path));
     if (/studio_limit/.test(error.message)) throw new Fail("Você chegou ao limite de Studios do seu plano.", 403, "studio_limit");
     if (/duplicate key/.test(error.message)) { const { data: other } = await ctx.asCaller.from("project_studios").select("id").eq("source_id", sourceId).maybeSingle(); if (other) return { ok: true, studio_id: other.id, existed: true }; }
     console.error("studio_create", error.message);
@@ -2453,7 +2567,7 @@ async function studioRemember(ctx: Ctx, studio: Row, brandId: string, o: { remem
     if (!from) continue;
     const ext = (/\.(png|jpe?g|webp)$/i.exec(from.path)?.[1] ?? "png").toLowerCase();
     const to = `${brandId}/studios/${studio.id}/r/l-${crypto.randomUUID().slice(0, 8)}.${ext}`;
-    const { error } = await ctx.admin.storage.from("studio").copy(from.path, to);
+    const { error } = await files(ctx.admin, "studio").copy(from.path, to);
     if (error) { console.error("memória: imagem", error.message); continue; }
     refs.push({ path: to, role: item.role, label: item.name, ...(item.note ? { note: item.note } : {}) });
     saved.push({ path: to, role: item.role, note: item.note });
@@ -2623,6 +2737,9 @@ function agentAdForm(a: AgentPiece) {
   });
 }
 
+/** identidade visual salva da empresa para as peças do agente (não vale para arte avulsa nem para a pasta-base) */
+const agentIdentity = (ctx: Ctx, a: AgentPiece, max: number, offset = 0) => (a.kit.loose || a.brand.is_base || (a.piece.plan as { identity?: unknown } | null)?.identity === false ? Promise.resolve([]) : savedIdentity(ctx, String(a.brand.id), max, offset));
+
 async function agentAdConcept(ctx: Ctx, a: AgentPiece): Promise<AdConcept> {
   const { key, model } = await textKey(ctx);
   const s = await settings(ctx);
@@ -2631,6 +2748,7 @@ async function agentAdConcept(ctx: Ctx, a: AgentPiece): Promise<AdConcept> {
   const parts: unknown[] = [];
   if (a.kit.logo) { try { parts.push({ type: "text", text: "LOGO" }, imgPart(await download(ctx, a.kit.logo), "auto")); } catch { /* logo apagada */ } }
   for (const path of a.kit.arts.slice(0, 2)) { try { parts.push({ type: "text", text: "ARTE JÁ APROVADA DESTA MARCA (siga a identidade: paleta, logo, acabamento; NÃO copie o layout nem os textos)" }, imgPart(await download(ctx, path), "low")); } catch { /* arte apagada */ } }
+  for (const s of await agentIdentity(ctx, a, 3)) { try { parts.push({ type: "text", text: "IDENTIDADE VISUAL DA EMPRESA (artes que ela já usa; siga fonte, cores, grade e acabamento; NÃO copie textos nem fotos)" }, imgPart(await download(ctx, s.path), "low")); } catch { /* arte apagada */ } }
   const photos = a.kit.photos.map((p) => ({ ...p, name: p.label }));
   for (let i = 0; i < photos.length; i++) { try { parts.push({ type: "text", text: `FOTO ${i + 1}` }, imgPart(await download(ctx, photos[i].path), "low")); } catch { /* foto apagada */ } }
   const { data: pool } = await ctx.admin.from("studio_assets").select("id, tags, meta, favorite, storage_path, thumb_path").in("brand_id", [a.learnFrom, base?.id ?? a.learnFrom]).eq("kind", "ad_ref").order("favorite", { ascending: false }).order("created_at", { ascending: false }).limit(300);
@@ -2683,6 +2801,7 @@ async function agentThumbConcept(ctx: Ctx, a: AgentPiece): Promise<ThumbConcept>
   const parts: unknown[] = [];
   const imgs = await Promise.all(cands.map(async (c) => { try { return await download(ctx, c.thumb_path ?? c.storage_path); } catch { return null; } }));
   cands.forEach((c, i) => { if (imgs[i]) parts.push({ type: "text", text: `REF ${i + 1} [${c.tags.join("/")}] ${c.obs.summary}` }, imgPart(imgs[i]!, "low")); });
+  for (const s of await agentIdentity(ctx, a, 3)) { try { parts.unshift({ type: "text", text: "IDENTIDADE VISUAL DO CLIENTE (artes que ele já usa; siga fonte, cores e estilo; NÃO copie textos nem fotos)" }, imgPart(await download(ctx, s.path), "low")); } catch { /* arte apagada */ } }
   for (const x of a.own.slice(0, 3)) { try { parts.unshift({ type: "text", text: `IMAGEM DO CLIENTE (${x.role})` }, imgPart(await download(ctx, x.path), "low")); } catch { /* sumiu */ } }
   const text = thumbIdeateUser({ form, inputs: [], refine: null, used: [], exemplars: exemplarsBlock(items.map((x) => ({ obs: x.obs, tags: x.tags })), form.categories), recent: "", candidates: `# REFERÊNCIAS VISUAIS: ${parts.length / 2} imagens, as REF são thumbnails reais do treino; escolha o que emular (campo "refs").` });
   const out = await chat(key, model, sys, [{ type: "text", text }, ...parts], true);
@@ -2729,6 +2848,7 @@ async function agentRender(ctx: Ctx, id: string, draft: boolean, sheetB64: unkno
     const concept = raw.concept as ThumbConcept;
     const people = a.own.filter((x) => x.role === "person").slice(0, 3);
     for (const x of people) await add(x.path, { role: "cast", label: x.label, castRole: "owner" });
+    if (!skip) for (const s of await agentIdentity(ctx, a, 3)) await add(s.path, { role: "identity" });
     if (wantsLogo && logo && /logo/i.test(`${p.notes} ${p.composition} ${p.scene}`)) await add(logo, { role: "own" });
     const ids = (concept.refs ?? []).map((r) => r.id).filter(Boolean) as string[];
     const { data: got } = ids.length ? await ctx.admin.from("studio_assets").select("id, storage_path").in("id", ids).eq("kind", "thumb_ref") : { data: [] };
@@ -2747,6 +2867,7 @@ async function agentRender(ctx: Ctx, id: string, draft: boolean, sheetB64: unkno
   const concept = raw.concept as AdConcept;
   const form = agentAdForm(a);
   if (wantsLogo && logo) await add(logo, { role: "logo" });
+  for (const s of await agentIdentity(ctx, a, 4)) await add(s.path, { role: "identity" });
   for (const x of a.kit.partnerFiles.filter((y) => form.partners.some((n) => y.label.toLowerCase().includes(n.toLowerCase().split(" ")[0]))).slice(0, 5)) await add(x.path, { role: "partner", label: x.label });
   for (const x of a.own.filter((y) => y.role !== "logo").slice(0, 5)) await add(x.path, { role: ["person", "product", "place"].includes(String(x.role)) ? String(x.role) : "other", label: x.label });
   for (const n of concept.photos ?? []) { const x = a.kit.photos[n - 1]; if (x) await add(x.path, { role: x.role, label: x.label }); }
@@ -2819,10 +2940,10 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
       const done = await finalize(made.bytes, piece.format);
       if (await stopped()) throw canceled();
       const to = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;
-      const sent = await ctx.admin.storage.from("studio").upload(to, done.bytes, { contentType: "image/png", upsert: true });
+      const sent = await files(ctx.admin, "studio").upload(to, done.bytes, { contentType: "image/png", upsert: true });
       if (sent.error) throw new Fail(`Falha ao salvar a imagem: ${sent.error.message}`, 500);
       const { data: kept } = await ctx.admin.from("project_studio_pieces").update({ status: "done", storage_path: to, width: done.w ?? null, height: done.h ?? null, prompt: built.prompt.slice(0, 30000), usage: { ...(made.usage ?? {}), attached: built.attached }, cost_usd: costFromUsage(model.provider, made.usage) }).eq("id", id).neq("status", "canceled").select("id");
-      if (!kept?.length) { await ctx.admin.storage.from("studio").remove([to]); throw canceled(); }
+      if (!kept?.length) { await files(ctx.admin, "studio").remove([to]); throw canceled(); }
       return { ok: true, path: to, attached: built.attached };
     }
     const refs: Ref[] = []; const attach: StudioAttach[] = [];
@@ -2857,10 +2978,10 @@ async function studioImage(ctx: Ctx, body: Record<string, unknown>) {
     const fin = await finalize(raw.bytes, piece.format);
     if (await stopped()) throw canceled();
     const path = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;
-    const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+    const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
     if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
     const { data: saved } = await ctx.admin.from("project_studio_pieces").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 20000), usage: raw.usage ?? null, cost_usd: costFromUsage(model.provider, raw.usage) }).eq("id", id).neq("status", "canceled").select("id");
-    if (!saved?.length) { await ctx.admin.storage.from("studio").remove([path]); throw canceled(); }
+    if (!saved?.length) { await files(ctx.admin, "studio").remove([path]); throw canceled(); }
     await ctx.admin.from("project_studios").update({ updated_at: new Date().toISOString() }).eq("id", studio.id);
     return { ok: true, path, attached: attach.map((a) => a.role) };
   } catch (e) {
@@ -3073,7 +3194,7 @@ async function patternImage(ctx: Ctx, o: { piece: Row; studio: Row; brand: Row; 
   const raw = await runProvider({ provider: o.model.provider, apiModel: o.model.api_model, key: o.key, baseUrl: o.baseUrl, prompt, aspect: piece.format, quality: draft ? "low" : String(piece.quality), refs, small: draft });
   const fin = await finalize(raw.bytes, piece.format);
   const path = `${brand.id}/studios/${studio.id}/p/${piece.id}.png`;
-  const up = await ctx.admin.storage.from("studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
+  const up = await files(ctx.admin, "studio").upload(path, fin.bytes, { contentType: "image/png", upsert: true });
   if (up.error) throw new Fail(`Falha ao salvar a imagem: ${up.error.message}`, 500);
   await ctx.admin.from("project_studio_pieces").update({ status: "done", storage_path: path, width: fin.w ?? null, height: fin.h ?? null, prompt: prompt.slice(0, 20000), usage: raw.usage ?? null, cost_usd: costFromUsage(o.model.provider, raw.usage) }).eq("id", piece.id);
   await ctx.admin.from("project_studios").update({ updated_at: new Date().toISOString() }).eq("id", studio.id);

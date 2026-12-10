@@ -3,6 +3,7 @@
 //   confirm    a pessoa autorizou uma proposta: prepara as peças (as imagens são geradas por studio-generate, que cobra)
 //   video_job / video_done / video_fail   usados só pela VPS (senha própria) para ler vídeos
 // Tudo o que mexe na conta usa o login da própria pessoa, então valem as mesmas regras de acesso das telas.
+import { files } from "../_shared/files.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { NODES, openNodes, route as routeSkills, systemPrompt, type BrainData } from "../_shared/kaio-brain.ts";
 import { STEP_LABEL, TOOLS, TRANSCRIBE_USD_MIN, UUID, clip, sanitizeAnswer, usageCost, type Answer, type ProposalPiece, type Row } from "../_shared/kaio.ts";
@@ -95,6 +96,12 @@ async function entitlements(ctx: Ctx) {
   return data as { tier: string; perms: string[]; balance: number; plan_id?: string };
 }
 
+/** o agente é só de quem tem plano (a equipe entra sempre): teste grátis e plano vencido ficam de fora */
+function needsPlan(tier: string) {
+  if (tier === "expired") throw new Fail("Seu plano venceu. Renove para voltar a usar o Agente IA.", 402, "plan_expired");
+  if (tier !== "plan" && tier !== "staff") throw new Fail("O Agente IA faz parte dos planos. Adquira um para liberar.", 402, "plan_locked");
+}
+
 // ───────────────────────────── receber a mensagem ─────────────────────────────
 async function send(ctx: Ctx, body: Row) {
   const chatId = String(body.chat_id ?? "");
@@ -106,8 +113,7 @@ async function send(ctx: Ctx, body: Row) {
   const { data: files } = ids.length ? await ctx.me.from("kaio_files").select("*").eq("chat_id", chatId).in("id", ids) : { data: [] };
   if (!text && !files?.length) throw new Fail("Escreva ou anexe algo.");
   const ent = await entitlements(ctx);
-  if (ent.tier === "expired") throw new Fail("Seu plano venceu. Renove para continuar conversando com o Kaio.", 402, "plan_expired");
-  if (ent.tier === "none") throw new Fail("Escolha um plano para conversar com o Kaio.", 402, "no_credits");
+  needsPlan(ent.tier);
   const since = new Date(Date.now() - 4 * 60_000).toISOString();
   const { data: busy } = await ctx.admin.from("kaio_messages").select("id, chat_id").eq("user_id", ctx.userId).eq("status", "running").gt("created_at", since);
   if (busy?.some((m) => m.chat_id === chatId)) throw new Fail("Ainda estou respondendo a anterior. Espere ou toque em parar.", 409);
@@ -255,7 +261,7 @@ async function loadKit(ctx: Ctx, brand: Row, link: Row | null): Promise<Kit> {
 type Part = Record<string, unknown>;
 const textPart = (text: string): Part => ({ type: "input_text", text });
 async function imagePart(admin: SupabaseClient, bucket: string, path: string, detail: "low" | "auto" = "low"): Promise<Part | null> {
-  const { data } = await admin.storage.from(bucket).download(path);
+  const { data } = await files(admin, bucket).download(path);
   if (!data || data.size > 12_000_000) return null;
   const mime = data.type?.startsWith("image/") ? data.type : /\.webp$/i.test(path) ? "image/webp" : /\.jpe?g$/i.test(path) ? "image/jpeg" : "image/png";
   return { type: "input_image", detail, image_url: `data:${mime};base64,${b64(new Uint8Array(await data.arrayBuffer()))}` };
@@ -263,7 +269,7 @@ async function imagePart(admin: SupabaseClient, bucket: string, path: string, de
 
 async function transcribeFile(ctx: Ctx, f: Row, spent: { usd: number }) {
   if (typeof f.meta?.transcript === "string") return f.meta.transcript as string;
-  const { data } = await ctx.admin.storage.from("kaio").download(f.path);
+  const { data } = await files(ctx.admin, "kaio").download(f.path);
   if (!data || data.size > 25_000_000) return "";
   const r = await transcribeAudio({ key: await openaiKey(ctx.admin), bytes: new Uint8Array(await data.arrayBuffer()), mime: f.mime || data.type, models: ["gpt-4o-mini-transcribe", "whisper-1"] });
   const seconds = Number(f.meta?.duration) || data.size / 6000;
@@ -281,7 +287,7 @@ async function fileParts(ctx: Ctx, f: Row, spent: { usd: number }, detail: "low"
     const text = String(f.meta?.text ?? "");
     if (text.trim().length > 40 || f.kind === "text") return [textPart(`${head} — conteúdo:\n"""\n${text.slice(0, 40_000)}\n"""`)];
     // PDF sem texto (digitalizado): a IA lê o próprio arquivo
-    const { data } = await ctx.admin.storage.from("kaio").download(f.path);
+    const { data } = await files(ctx.admin, "kaio").download(f.path);
     if (!data || data.size > 8_000_000) return [textPart(`${head}: não consegui ler o texto deste PDF.`)];
     return [textPart(head), { type: "input_file", filename: `${f.label}.pdf`, file_data: `data:application/pdf;base64,${b64(new Uint8Array(await data.arrayBuffer()))}` }];
   }
@@ -638,7 +644,7 @@ async function confirm(ctx: Ctx, body: Row) {
   const all = proposal.pieces as (ProposalPiece & { cost: number })[];
   const quality = ["draft", "low", "medium", "high", "4k"].includes(String(body.quality)) ? String(body.quality) : "";
   const ent = await entitlements(ctx);
-  if (ent.tier === "expired") throw new Fail("Seu plano venceu. Renove para voltar a criar.", 402, "plan_expired");
+  needsPlan(ent.tier);
   const chosen = all.map((p, i) => ({ ...p, i, quality: quality || p.quality })).filter((p) => !wanted || wanted.has(p.i));
   if (!chosen.length) throw new Fail("Escolha pelo menos uma imagem.");
   if (chosen.some((p) => p.quality === "4k") && ctx.customer && !ent.perms.includes("4k")) throw new Fail("A qualidade 4K Ultra é liberada a partir do plano Designer Pro.", 403, "plan_locked");
@@ -674,11 +680,11 @@ async function confirm(ctx: Ctx, body: Row) {
     const bring = async (bucket: string, path: string) => {
       const k = `${bucket}:${path}`;
       if (copies.has(k)) return copies.get(k)!;
-      const { data: blob } = await ctx.admin.storage.from(bucket).download(path);
+      const { data: blob } = await files(ctx.admin, bucket).download(path);
       if (!blob) return "";
       const ext = (/\.(png|jpe?g|webp)$/i.exec(path)?.[1] ?? "png").toLowerCase();
       const to = `${brand.id}/studios/${studioId}/in/${crypto.randomUUID().slice(0, 12)}.${ext}`;
-      const { error } = await ctx.admin.storage.from("studio").upload(to, blob, { contentType: blob.type || `image/${ext === "jpg" ? "jpeg" : ext}` });
+      const { error } = await files(ctx.admin, "studio").upload(to, blob, { contentType: blob.type || `image/${ext === "jpg" ? "jpeg" : ext}` });
       if (error) { console.error("kaio cópia", error.message); return ""; }
       copies.set(k, to);
       return to;
@@ -759,7 +765,7 @@ async function videoRow(admin: SupabaseClient, body: Row) {
 const videoDir = (f: Row) => `${f.user_id}/${f.chat_id}/v/${f.id}`;
 async function videoJob(admin: SupabaseClient, body: Row) {
   const f = await videoRow(admin, body);
-  const bucket = admin.storage.from("kaio");
+  const bucket = files(admin, "kaio");
   const { data: src, error } = await bucket.createSignedUrl(f.path, 900);
   if (error || !src) { await admin.from("kaio_files").update({ status: "error", error: "O vídeo não chegou ao servidor. Envie de novo." }).eq("id", f.id); throw new Fail("Vídeo ausente.", 404); }
   const paths = [...Array.from({ length: MAX_FRAMES }, (_, i) => `${videoDir(f)}/f${String(i + 1).padStart(2, "0")}.jpg`), `${videoDir(f)}/audio.mp3`];
@@ -769,7 +775,7 @@ async function videoJob(admin: SupabaseClient, body: Row) {
 }
 async function videoDone(admin: SupabaseClient, body: Row) {
   const f = await videoRow(admin, body);
-  const bucket = admin.storage.from("kaio");
+  const bucket = files(admin, "kaio");
   const n = Math.max(0, Math.min(MAX_FRAMES, Number(body.frames) || 0));
   const frames = Array.from({ length: n }, (_, i) => `${videoDir(f)}/f${String(i + 1).padStart(2, "0")}.jpg`);
   const duration = Math.max(0, Math.min(36_000, Number(body.duration) || 0));
@@ -798,7 +804,7 @@ async function videoFail(admin: SupabaseClient, body: Row) {
   const f = await videoRow(admin, body);
   console.warn("kaio vídeo falhou", f.id, clip(body.error, 300));
   if (Number(f.tries) >= 3 || body.final === true) {
-    await admin.storage.from("kaio").remove([f.path]);
+    await files(admin, "kaio").remove([f.path]);
     await admin.from("kaio_files").update({ status: "error", error: "Não consegui ler este vídeo. Tente em MP4." }).eq("id", f.id);
   } else await admin.from("kaio_files").update({ claimed_at: null }).eq("id", f.id);
   return { ok: true };
