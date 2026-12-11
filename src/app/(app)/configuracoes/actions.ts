@@ -1,4 +1,5 @@
 "use server";
+import { assertStrongPassword } from "@/lib/password";
 import { JOURNEY_STEPS, DEFAULT_STEP_DAYS } from "@/lib/services/journey";
 import { z } from "zod";
 import { and, asc, eq, ne, count } from "drizzle-orm";
@@ -25,7 +26,7 @@ export async function changeMyPassword(fd: FormData) {
   const user = await requireUser();
   const o = toObj(fd);
   const cur = o.currentPassword ?? "", next = o.newPassword ?? "", conf = o.confirmPassword ?? "";
-  if (next.length < 6) throw new Error("A nova senha precisa ter no mínimo 6 caracteres.");
+  assertStrongPassword(next);
   if (next !== conf) throw new Error("As senhas novas não conferem.");
   const [row] = await db.select({ h: t.users.passwordHash }).from(t.users).where(eq(t.users.id, user.id));
   if (!row || !(await verifyPassword(cur, row.h))) throw new Error("A senha atual está incorreta.");
@@ -55,9 +56,9 @@ const userSchema = z.object({ name: z.string().min(2, "Informe o nome"), email: 
 export async function createUser(fd: FormData) {
   const actor = await requirePermission("users.manage");
   const p = userSchema.safeParse(toObj(fd)); if (!p.success) throw new Error(p.error.issues[0].message);
-  if (!p.data.password || p.data.password.length < 6) throw new Error("Defina uma senha inicial com ao menos 6 caracteres.");
+  assertStrongPassword(p.data.password);
   const exists = await db.query.users.findFirst({ where: eq(t.users.email, p.data.email.toLowerCase()) }); if (exists) throw new Error("Já existe um usuário com este e-mail.");
-  const [u] = await db.insert(t.users).values({ name: p.data.name, email: p.data.email.toLowerCase(), role: p.data.role, phone: p.data.phone, monthlyGoal: p.data.monthlyGoal.toFixed(2), passwordHash: await hashPassword(p.data.password) }).returning();
+  const [u] = await db.insert(t.users).values({ name: p.data.name, email: p.data.email.toLowerCase(), role: p.data.role, phone: p.data.phone, monthlyGoal: p.data.monthlyGoal.toFixed(2), passwordHash: await hashPassword(p.data.password!) }).returning();
   await audit(actor.id, "create", "user", u.id, `Usuário ${u.name} (${u.role}) criado`); reval();
 }
 export async function updateUser(id: string, fd: FormData) {
@@ -69,7 +70,7 @@ export async function updateUser(id: string, fd: FormData) {
     if (c === 0) throw new Error("Deve existir ao menos um administrador ativo.");
   }
   const patch: Partial<typeof t.users.$inferInsert> = { name: p.data.name, email: p.data.email.toLowerCase(), role: p.data.role, phone: p.data.phone, monthlyGoal: p.data.monthlyGoal.toFixed(2), active: p.data.active };
-  if (p.data.password) { if (p.data.password.length < 6) throw new Error("Senha com no mínimo 6 caracteres."); patch.passwordHash = await hashPassword(p.data.password); }
+  if (p.data.password) { assertStrongPassword(p.data.password); patch.passwordHash = await hashPassword(p.data.password); }
   await db.update(t.users).set(patch).where(eq(t.users.id, id));
   await audit(actor.id, "update", "user", id, `Usuário ${p.data.name} atualizado (${p.data.role}${p.data.active ? "" : ", inativo"})`); reval();
 }
@@ -82,7 +83,7 @@ export async function updateProfile(fd: FormData) {
   if (o.newPassword) {
     const [row] = await db.select().from(t.users).where(eq(t.users.id, user.id));
     if (!o.currentPassword || !(await verifyPassword(o.currentPassword, row.passwordHash))) throw new Error("Senha atual incorreta.");
-    if (o.newPassword.length < 6) throw new Error("Nova senha com no mínimo 6 caracteres.");
+    assertStrongPassword(o.newPassword);
     patch.passwordHash = await hashPassword(o.newPassword);
   }
   await db.update(t.users).set(patch).where(eq(t.users.id, user.id));

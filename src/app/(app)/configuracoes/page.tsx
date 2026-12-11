@@ -36,7 +36,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <Field label="Telefone"><input name="phone" className="input" defaultValue={u?.phone ?? ""} /></Field>
       <Field label="Perfil de acesso"><select name="role" className="input" defaultValue={u?.role ?? "COMERCIAL"}>{Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
       <Field label="Meta mensal individual (R$)" hint="0 = usa a meta global"><input name="monthlyGoal" type="number" step="0.01" className="input" defaultValue={u ? Number(u.monthlyGoal) : 0} /></Field>
-      <Field label={u ? "Nova senha (opcional)" : "Senha inicial"}><input name="password" type="password" className="input" minLength={6} required={!u} autoComplete="new-password" /></Field>
+      <Field label={u ? "Nova senha (opcional)" : "Senha inicial"}><input name="password" type="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" required={!u} autoComplete="new-password" /></Field>
       {u && <Field label="Situação"><select name="active" className="input" defaultValue={u.active ? "on" : "off"}><option value="on">Ativo</option><option value="off">Inativo (sem acesso)</option></select></Field>}
       <div className="sm:col-span-2 flex justify-end"><SubmitButton>{u ? "Salvar" : "Criar usuário"}</SubmitButton></div>
     </CloseOnDone>
@@ -59,8 +59,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <div className="card p-5"><p className="font-medium mb-1 flex items-center gap-2"><KeyRound size={16} className="text-brand" /> Nova senha</p><p className="text-sm text-muted mb-4">Troque a senha do seu acesso ao FORTE CRM.</p>
               <ActionForm action={changeMyPassword} reset success="Senha alterada com sucesso." className="grid sm:grid-cols-3 gap-4">
                 <Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" required /></Field>
-                <Field label="Nova senha"><input name="newPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
-                <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
+                <Field label="Nova senha"><input name="newPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
+                <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
                 <div className="sm:col-span-3 flex justify-end"><SubmitButton>Alterar senha</SubmitButton></div>
               </ActionForm></div>
             <div className="card p-5"><p className="font-medium mb-1 flex items-center gap-2"><Landmark size={16} className="text-brand" /> Dados bancários da empresa</p><p className="text-sm text-muted mb-4">Conta onde a Forte Company recebe os pagamentos dos clientes.</p>

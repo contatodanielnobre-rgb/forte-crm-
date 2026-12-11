@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { and, asc, eq, gte, lte, inArray, lt } from "drizzle-orm";
 import { endOfDay, startOfDay } from "date-fns";
-import { Inbox, Handshake, FileText, Trophy, Percent, Receipt, Wallet, CalendarCheck, Target, Users, Route, Video, FileBarChart, AlertTriangle, ListTodo } from "lucide-react";
+import { Inbox, Handshake, FileText, Trophy, Percent, Receipt, Wallet, CalendarCheck, Target, Users, Route, Video, FileBarChart, AlertTriangle, ListTodo, RefreshCw } from "lucide-react";
 import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { can } from "@/lib/permissions";
@@ -12,6 +12,7 @@ import { PERIODS, resolvePeriod } from "@/lib/period";
 import { dashboardMetrics } from "@/lib/services/metrics";
 import { computeRanking } from "@/lib/services/ranking";
 import { recalcInstallmentStatuses } from "@/lib/services/finance";
+import { notifyRenewals, upcomingRenewals } from "@/lib/services/renewals";
 import { brl, pct, fmtTime, fmtDate } from "@/lib/format";
 
 export const metadata = { title: "Dashboard" };
@@ -22,13 +23,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
   const period = resolvePeriod(sp.p, sp.de, sp.ate);
   await recalcInstallmentStatuses();
+  await notifyRenewals().catch(() => 0); // avisos de renovação (idempotente)
   const viewAll = can(user.role, "pipeline.viewAll");
   const m = await dashboardMetrics(period.from, period.to, viewAll ? undefined : user.id);
   const now = new Date();
-  const [today, lateLeads, ranking] = await Promise.all([
+  const canClients = can(user.role, "clients.view");
+  const [today, lateLeads, ranking, renewals] = await Promise.all([
     db.query.appointments.findMany({ where: and(gte(t.appointments.startAt, startOfDay(now)), lte(t.appointments.startAt, endOfDay(now)), eq(t.appointments.status, "AGENDADO"), viewAll ? undefined : eq(t.appointments.ownerId, user.id)), orderBy: [asc(t.appointments.startAt)], with: { type: true, client: { columns: { id: true, name: true } }, lead: { columns: { name: true } }, owner: { columns: { name: true } } } }),
     db.query.leads.findMany({ where: and(eq(t.leads.archived, false), lt(t.leads.nextActivityAt, now), inArray(t.leads.stageId, (await db.select({ id: t.pipelineStages.id }).from(t.pipelineStages).where(and(eq(t.pipelineStages.isWon, false), eq(t.pipelineStages.isLost, false)))).map((s) => s.id)), viewAll ? undefined : eq(t.leads.ownerId, user.id)), orderBy: [asc(t.leads.nextActivityAt)], limit: 6, with: { owner: { columns: { name: true } } } }),
     can(user.role, "ranking.view") ? computeRanking(period.from, period.to) : Promise.resolve([]),
+    canClients ? upcomingRenewals({ days: 60, ownerId: can(user.role, "clients.viewAll") ? undefined : user.id }) : Promise.resolve([]),
   ]);
   const goalPct = m.goal ? Math.min(100, (m.monthWon / m.goal) * 100) : 0;
 
@@ -54,6 +58,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <div className="flex flex-wrap gap-2 mt-3 text-xs"><Link href="/pipeline" className="btn-secondary btn-sm">Ver pipeline</Link>{m.clientsLateSteps > 0 && <Link href="/jornada?filtro=atrasados" className="btn-secondary btn-sm text-red-600">{m.clientsLateSteps} clientes com etapa atrasada</Link>}{m.overdueClients > 0 && can(user.role, "finance.view") && <Link href="/financeiro" className="btn-secondary btn-sm text-red-600">{m.overdueClients} clientes inadimplentes</Link>}</div>
         </div>
       </div>
+
+      {renewals.length > 0 && (
+        <div className="card p-4">
+          <p className="font-medium flex items-center gap-2 mb-3"><RefreshCw size={16} className="text-brand" /> Contratos para renovar <span className="text-muted font-normal text-sm">· próximos 60 dias</span></p>
+          <ul className="grid md:grid-cols-2 xl:grid-cols-3 gap-2">{renewals.slice(0, 9).map((r) => (
+            <li key={r.contractId} className="flex items-center justify-between gap-2 text-sm rounded-lg border border-line px-3 py-2">
+              <div className="min-w-0"><Link href={`/clientes/${r.clientId}?aba=contrato`} className="font-medium hover:text-brand truncate block">{r.clientName}</Link><p className="text-xs text-muted truncate">Fim em {fmtDate(r.endDate)}{r.ownerName ? ` · ${r.ownerName.split(" ")[0]}` : ""}{r.value ? ` · ${brl(r.value)}` : ""}</p></div>
+              <Badge tone={r.daysLeft < 0 ? "red" : r.daysLeft <= 7 ? "red" : r.daysLeft <= 30 ? "amber" : "gray"}>{r.daysLeft < 0 ? `venceu há ${-r.daysLeft}d` : r.daysLeft === 0 ? "vence hoje" : `${r.daysLeft} dias`}</Badge>
+            </li>))}</ul>
+          {renewals.length > 9 && <p className="text-xs text-muted mt-2">+ {renewals.length - 9} contratos</p>}
+        </div>
+      )}
 
       <section>
         <p className="text-xs font-semibold uppercase tracking-wide text-muted mb-2">Indicadores comerciais</p>
