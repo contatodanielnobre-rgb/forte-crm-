@@ -8,6 +8,8 @@ import { db, t } from "@/db";
 import { requirePermission, requireUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { saveBillingSettings } from "@/lib/services/billing";
+import { createId } from "@/lib/id";
+import { saveIntakeSettings } from "@/lib/services/lead-intake";
 import { saveFile } from "@/lib/storage";
 import { loadDemoData, clearDemoData } from "@/lib/demo";
 import { optStr, money, intField, fd as toObj } from "@/lib/zod";
@@ -157,5 +159,17 @@ export async function saveBilling(fd: FormData) {
     template: (o.template ?? "").trim().slice(0, 100), templateLang: (o.templateLang ?? "").trim() || "pt_BR",
   });
   await audit(user.id, "update", "settings", "billing", "Configurações de cobrança atualizadas");
+  revalidatePath("/configuracoes");
+}
+// ── Entrada automática de leads ──
+export async function rotateIntakeKey() {
+  const user = await requirePermission("settings.manage");
+  await saveIntakeSettings({ key: createId(32) });
+  await audit(user.id, "update", "settings", "leadIntake", "Chave da entrada de leads trocada");
+  revalidatePath("/configuracoes");
+}
+export async function saveIntakeDistribution(fd: FormData) {
+  await requirePermission("settings.manage");
+  await saveIntakeSettings({ distribute: fd.get("distribute") === "on" });
   revalidatePath("/configuracoes");
 }
