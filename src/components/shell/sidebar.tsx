@@ -1,16 +1,17 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Wand2, CheckCheck, Handshake, ClipboardList, Crosshair, Paintbrush, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Wand2, CheckCheck, Handshake, ClipboardList, Crosshair, Paintbrush, PanelLeftClose, PanelLeftOpen, Building2, Network } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { useUiPrefs } from "./ui-prefs-provider";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/db/schema";
 import { can, type Permission } from "@/lib/permissions";
-import { Megaphone, Building2 } from "lucide-react";
+import { Megaphone } from "lucide-react";
 
 export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; perm: Permission }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, perm: "dashboard.view" },
+  { href: "/forte-os", label: "Forte OS", icon: Network, perm: "os.view" },
   { href: "/escritorio", label: "Escritório virtual", icon: Building2, perm: "dashboard.view" },
   { href: "/forte-chat", label: "FORTE CHAT", icon: MessageCircle, perm: "chat.view" },
   { href: "/forte-chat/tarefas", label: "Minhas Tarefas", icon: ListChecks, perm: "chat.view" },

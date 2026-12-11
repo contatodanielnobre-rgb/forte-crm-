@@ -18,11 +18,13 @@ export type Permission =
   | "affiliates.view" | "affiliates.payouts"
   // ORGANIZADOR DE TAREFAS
   | "tasks.view"
-  | "prospeccao.view";
+  | "prospeccao.view"
+  // FORTE OS: ver departamentos, agentes, demandas e aprovações (decidir ações críticas é só do ADMIN/CEO, checado no serviço)
+  | "os.view";
 
 const MATRIX: Record<Role, Permission[]> = {
-  ADMIN: ["tasks.view", "prospeccao.view", "creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "finance.manage", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "settings.manage", "users.manage", "goals.manage", "scoring.manage", "awards.manage", "demo.manage", "salescop.view", "salescop.manage", "salescop.settings", "chat.view", "chat.viewAll", "chat.manage", "affiliates.view", "affiliates.payouts"],
-  GESTOR: ["tasks.view", "prospeccao.view", "creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "salescop.view", "salescop.manage", "chat.view", "chat.viewAll", "chat.manage", "affiliates.view"],
+  ADMIN: ["os.view", "tasks.view", "prospeccao.view", "creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "finance.manage", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "settings.manage", "users.manage", "goals.manage", "scoring.manage", "awards.manage", "demo.manage", "salescop.view", "salescop.manage", "salescop.settings", "chat.view", "chat.viewAll", "chat.manage", "affiliates.view", "affiliates.payouts"],
+  GESTOR: ["os.view", "tasks.view", "prospeccao.view", "creator.use", "approvals.manage", "dashboard.view", "pipeline.view", "pipeline.manage", "pipeline.viewAll", "clients.view", "clients.viewAll", "clients.manage", "finance.view", "agenda.view", "journey.manage", "meetings.view", "reports.view", "ranking.view", "salescop.view", "salescop.manage", "chat.view", "chat.viewAll", "chat.manage", "affiliates.view"],
   COMERCIAL: ["tasks.view", "prospeccao.view", "dashboard.view", "pipeline.view", "pipeline.manage", "clients.view", "agenda.view", "meetings.view", "ranking.view", "salescop.view", "chat.view"],
   OPERACIONAL: ["tasks.view", "prospeccao.view", "approvals.manage", "dashboard.view", "clients.view", "agenda.view", "journey.manage", "meetings.view", "ranking.view", "chat.view"],
 };

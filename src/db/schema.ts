@@ -1,5 +1,6 @@
 import {
-  pgTable, pgEnum, text, integer, boolean, timestamp, numeric, jsonb, index, uniqueIndex,
+  pgTable, pgEnum, text, integer, boolean, timestamp, numeric, jsonb, index, uniqueIndex, primaryKey,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 import { createId } from "@/lib/id";
@@ -262,6 +263,12 @@ export const tasks = pgTable("tasks", {
   // Organizador de Tarefas (Kanban)
   category: text("category").notNull().default("geral"),
   position: integer("position").notNull().default(0),
+  // FORTE OS (migrations-extra/0200): demanda, departamento, agente e evidência de entrega
+  requestId: text("request_id").references((): AnyPgColumn => osRequests.id, { onDelete: "set null" }),
+  departmentId: text("department_id").references((): AnyPgColumn => osDepartments.id, { onDelete: "set null" }),
+  agentId: text("agent_id").references((): AnyPgColumn => osAgents.id, { onDelete: "set null" }),
+  requiresEvidence: boolean("requires_evidence").notNull().default(false),
+  evidence: jsonb("evidence").$type<OsEvidence[]>(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index("tasks_client_idx").on(t.clientId), index("tasks_assignee_idx").on(t.assigneeId), index("tasks_lead_idx").on(t.leadId), index("tasks_status_idx").on(t.status)]);
@@ -857,6 +864,7 @@ export const tasksRelations = relations(tasks, ({ one }) => ({
   meeting: one(meetings, { fields: [tasks.meetingId], references: [meetings.id] }),
   assignee: one(users, { fields: [tasks.assigneeId], references: [users.id] }),
   lead: one(leads, { fields: [tasks.leadId], references: [leads.id] }),
+  request: one(osRequests, { fields: [tasks.requestId], references: [osRequests.id] }),
 }));
 export const reportsRelations = relations(reports, ({ one, many }) => ({
   client: one(clients, { fields: [reports.clientId], references: [clients.id] }),
@@ -990,6 +998,146 @@ export const prospects = pgTable("prospects", {
 export const prospectsRelations = relations(prospects, ({ one }) => ({
   convertedLead: one(leads, { fields: [prospects.convertedLeadId], references: [leads.id] }),
   owner: one(users, { fields: [prospects.ownerId], references: [users.id] }),
+}));
+
+
+// ───────────── FORTE COMPANY OS (migrations-extra/0200_forte_os_fundacao.sql) ─────────────
+export const osRequestStatusEnum = pgEnum("os_request_status", ["NOVA", "TRIAGEM", "EM_EXECUCAO", "AGUARDANDO_APROVACAO", "CONCLUIDA", "CANCELADA"]);
+export const osAgentStatusEnum = pgEnum("os_agent_status", ["INATIVO", "ATIVO", "PAUSADO"]);
+export const osRunStatusEnum = pgEnum("os_run_status", ["PENDENTE", "EXECUTANDO", "SUCESSO", "FALHA", "CANCELADA"]);
+export const osApprovalStatusEnum = pgEnum("os_approval_status", ["PENDENTE", "APROVADA", "REJEITADA", "EXPIRADA", "EXECUTADA"]);
+
+/** Evidência de entrega: o que prova que a tarefa foi feita (arquivo, link, registro no CRM ou texto entregue). */
+export type OsEvidence = { type: "arquivo" | "link" | "registro" | "texto"; ref: string; note?: string; at?: string; by?: string };
+
+export const osDepartments = pgTable("os_departments", {
+  id: id(),
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+  mission: text("mission").notNull(),
+  responsibilities: jsonb("responsibilities").$type<string[]>().notNull().default([]),
+  dataScopes: jsonb("data_scopes").$type<string[]>().notNull().default([]),
+  headUserId: text("head_user_id").references(() => users.id, { onDelete: "set null" }),
+  order: integer("order").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+  catalogVersion: integer("catalog_version").notNull().default(1),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const osAgents = pgTable("os_agents", {
+  id: id(),
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+  roleTitle: text("role_title").notNull(),
+  departmentId: text("department_id").notNull().references(() => osDepartments.id, { onDelete: "restrict" }),
+  objective: text("objective").notNull(),
+  responsibilities: jsonb("responsibilities").$type<string[]>().notNull().default([]),
+  instructions: text("instructions").notNull().default(""),
+  tools: jsonb("tools").$type<string[]>().notNull().default([]),
+  dataScopes: jsonb("data_scopes").$type<string[]>().notNull().default([]),
+  limits: jsonb("limits").$type<string[]>().notNull().default([]),
+  qualityCriteria: jsonb("quality_criteria").$type<string[]>().notNull().default([]),
+  kpis: jsonb("kpis").$type<string[]>().notNull().default([]),
+  deliveryFormat: text("delivery_format").notNull().default(""),
+  protocol: text("protocol").notNull().default(""),
+  model: text("model"),
+  status: osAgentStatusEnum("status").notNull().default("INATIVO"),
+  dailyBudgetUsd: numeric("daily_budget_usd", { precision: 10, scale: 2 }).notNull().default("0"),
+  catalogVersion: integer("catalog_version").notNull().default(1),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("os_agents_department_idx").on(t.departmentId)]);
+
+export const osRequests = pgTable("os_requests", {
+  id: id(),
+  title: text("title").notNull(),
+  description: text("description"),
+  kind: text("kind").notNull().default("geral"),
+  priority: aiPriorityEnum("priority").notNull().default("MEDIA"),
+  status: osRequestStatusEnum("status").notNull().default("NOVA"),
+  requestedById: text("requested_by_id").references(() => users.id, { onDelete: "set null" }),
+  ownerDepartmentId: text("owner_department_id").references(() => osDepartments.id, { onDelete: "set null" }),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  leadId: text("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  dueAt: timestamp("due_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("os_requests_status_idx").on(t.status), index("os_requests_client_idx").on(t.clientId)]);
+
+export const osTaskDependencies = pgTable("os_task_dependencies", {
+  taskId: text("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  dependsOnTaskId: text("depends_on_task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.taskId, t.dependsOnTaskId] })]);
+
+export const osEvents = pgTable("os_events", {
+  id: id(),
+  entityType: text("entity_type").notNull(), // request | task | approval | agent_run | agent
+  entityId: text("entity_id").notNull(),
+  kind: text("kind").notNull(), // criado | status | comentario | atribuido | evidencia | aprovacao | falha | execucao
+  actorUserId: text("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+  actorAgentId: text("actor_agent_id").references(() => osAgents.id, { onDelete: "set null" }),
+  body: text("body"),
+  data: jsonb("data"),
+  createdAt: createdAt(),
+}, (t) => [index("os_events_entity_idx").on(t.entityType, t.entityId, t.createdAt)]);
+
+export const osAgentRuns = pgTable("os_agent_runs", {
+  id: id(),
+  agentId: text("agent_id").notNull().references(() => osAgents.id, { onDelete: "restrict" }),
+  requestId: text("request_id").references(() => osRequests.id, { onDelete: "set null" }),
+  taskId: text("task_id").references(() => tasks.id, { onDelete: "set null" }),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  trigger: text("trigger").notNull().default("manual"), // manual | rotina | fluxo
+  status: osRunStatusEnum("status").notNull().default("PENDENTE"),
+  attempt: integer("attempt").notNull().default(1),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  input: jsonb("input"),
+  output: jsonb("output"),
+  error: text("error"),
+  model: text("model"),
+  inputTokens: integer("input_tokens").notNull().default(0),
+  outputTokens: integer("output_tokens").notNull().default(0),
+  costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  createdAt: createdAt(),
+}, (t) => [index("os_agent_runs_agent_idx").on(t.agentId, t.createdAt), index("os_agent_runs_status_idx").on(t.status)]);
+
+export const osActionApprovals = pgTable("os_action_approvals", {
+  id: id(),
+  actionType: text("action_type").notNull(),
+  title: text("title").notNull(),
+  summary: text("summary"),
+  payload: jsonb("payload"),
+  status: osApprovalStatusEnum("status").notNull().default("PENDENTE"),
+  requestedByAgentId: text("requested_by_agent_id").references(() => osAgents.id, { onDelete: "set null" }),
+  requestedByUserId: text("requested_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  requestId: text("request_id").references(() => osRequests.id, { onDelete: "set null" }),
+  taskId: text("task_id").references(() => tasks.id, { onDelete: "set null" }),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  decidedById: text("decided_by_id").references(() => users.id, { onDelete: "set null" }),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
+  executedAt: timestamp("executed_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  createdAt: createdAt(),
+}, (t) => [index("os_action_approvals_status_idx").on(t.status, t.createdAt)]);
+
+export const osDepartmentsRelations = relations(osDepartments, ({ many, one }) => ({
+  agents: many(osAgents),
+  head: one(users, { fields: [osDepartments.headUserId], references: [users.id] }),
+}));
+export const osAgentsRelations = relations(osAgents, ({ one }) => ({
+  department: one(osDepartments, { fields: [osAgents.departmentId], references: [osDepartments.id] }),
+}));
+export const osRequestsRelations = relations(osRequests, ({ one, many }) => ({
+  ownerDepartment: one(osDepartments, { fields: [osRequests.ownerDepartmentId], references: [osDepartments.id] }),
+  client: one(clients, { fields: [osRequests.clientId], references: [clients.id] }),
+  requestedBy: one(users, { fields: [osRequests.requestedById], references: [users.id] }),
+  tasks: many(tasks),
 }));
 
 
