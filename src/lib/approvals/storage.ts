@@ -32,6 +32,17 @@ export async function copyToStudio(source: string, dest: string) {
   await api("/object/copy", "POST", { bucketId: BUCKET, sourceKey: source, destinationBucket: "studio", destinationKey: dest });
 }
 
+/** o próprio servidor grava um arquivo na gaveta (usado na importação do Paper) */
+export async function putFile(path: string, data: Buffer, contentType: string) {
+  const { url, key } = config();
+  const r = await fetch(`${url}/storage/v1/object/${BUCKET}/${enc(path)}`, {
+    method: "POST", cache: "no-store",
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": contentType, "x-upsert": "false" },
+    body: new Uint8Array(data),
+  });
+  if (!r.ok) { const j = (await r.json().catch(() => ({}))) as { message?: string }; throw new Error(j.message || `armazenamento respondeu ${r.status}`); }
+}
+
 /** endereço para o navegador enviar um arquivo direto ao armazenamento (sem passar pela Vercel) */
 export async function signUpload(path: string) {
   const j = await api<{ url: string }>(`/object/upload/sign/${BUCKET}/${enc(path)}`, "POST", {});
