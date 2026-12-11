@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { asc } from "drizzle-orm";
-import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, ArrowUp, ArrowDown, Pencil, Plus, BadgeDollarSign, Inbox, RefreshCw } from "lucide-react";
+import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, Plug, ArrowUp, ArrowDown, Pencil, Plus, BadgeDollarSign, Inbox, RefreshCw } from "lucide-react";
 import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { PageHeader, Field, SubmitButton, Badge, Avatar } from "@/components/ui";
@@ -16,14 +16,19 @@ import { cloudConfigured } from "@/lib/chat/cloud-api";
 import { getIntakeSettings } from "@/lib/services/lead-intake";
 import { CopyField } from "./lead-intake";
 import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, changeMyPassword, saveBank, saveBilling, rotateIntakeKey, saveIntakeDistribution } from "./actions";
+import { disconnectPaperAction, savePaperFile } from "./paper-actions";
+import { PaperDiagnostic } from "./paper-diagnostic";
+import { paperStatus } from "@/lib/paper/client";
+import { fmtDate } from "@/lib/format";
 
 export const metadata = { title: "Configurações" };
 export const dynamic = "force-dynamic";
-const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["entrada", "Entrada de leads", Inbox], ["cobranca", "Cobrança automática", BadgeDollarSign], ["demo", "Dados de demonstração", Database]] as const;
+const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["integracoes", "Integrações", Plug], ["entrada", "Entrada de leads", Inbox], ["cobranca", "Cobrança automática", BadgeDollarSign], ["demo", "Dados de demonstração", Database]] as const;
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ s?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ s?: string; paper?: string; msg?: string }> }) {
   await requirePage("settings.manage");
-  const { s = "empresa" } = await searchParams;
+  const { s = "empresa", paper: paperFlag, msg } = await searchParams;
+  const paper = s === "integracoes" ? await paperStatus() : null;
   const bank = await getSetting<Record<string, string>>("bank", {});
   const [company, goals, journey, users, stages, rules, sources, loss, cats, types, demo] = await Promise.all([
     getSetting<Record<string, string>>("company", { name: "Forte Company" }), getSetting<{ monthly: number }>("goals", { monthly: 0 }), getSetting<{ stepDays: Record<string, number> }>("journey", { stepDays: {} }),
@@ -79,6 +84,23 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 <div className="sm:col-span-3 flex justify-end"><SubmitButton>Salvar dados bancários</SubmitButton></div>
               </ActionForm></div>
           </>}
+          {s === "integracoes" && paper && <div className="card p-5 space-y-4" data-testid="paper-card">
+            <div><p className="font-medium flex items-center gap-2 flex-wrap"><Plug size={16} className="text-brand" /> Paper (paper.design) {paper.connected ? <Badge tone={paper.lastError ? "amber" : "green"}>{paper.lastError ? "Reconectar" : "Conectado"}</Badge> : <Badge>Desconectado</Badge>}</p>
+              <p className="text-sm text-muted mt-1">Liga a conta da Forte no Paper ao CRM. Com ela conectada, em <b>Aprovações → Nova aprovação → Do Paper</b> a equipe escolhe os artboards e eles entram no rascunho da aprovação já em PNG. Nada é enviado ao cliente sem alguém gerar e mandar o link.</p></div>
+            {paperFlag === "ok" && <p className="rounded-xl bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-400">Paper conectado.</p>}
+            {paperFlag === "cancelado" && <p className="rounded-xl bg-amber-500/10 p-3 text-sm">Conexão cancelada no Paper.</p>}
+            {paperFlag === "erro" && <p className="rounded-xl bg-red-500/10 p-3 text-sm text-red-600">Não foi possível conectar ao Paper{msg ? `: ${msg}` : "."}</p>}
+            {paper.lastError && <p className="rounded-xl bg-amber-500/10 p-3 text-sm">{paper.lastError}</p>}
+            {paper.connected ? <>
+              <p className="text-sm">{paper.email ? <>Conta: <b>{paper.email}</b> · </> : null}{paper.connectedAt ? `conectado em ${fmtDate(paper.connectedAt)}` : null}</p>
+              <ActionForm action={savePaperFile} success="Arquivo salvo." className="flex flex-col sm:flex-row gap-2 sm:items-end">
+                <Field label="Arquivo do Paper (opcional)" hint="Cole o link do arquivo de artes. Sem ele, o CRM usa o arquivo aberto por último na conta." className="flex-1"><input name="fileRef" className="input" defaultValue={paper.fileRef ?? ""} placeholder="Link ou nome do arquivo no Paper" /></Field>
+                <SubmitButton className="btn-secondary">Salvar</SubmitButton>
+              </ActionForm>
+              <div className="flex flex-wrap items-start gap-2"><PaperDiagnostic /><a href="/api/paper/connect" className="btn-secondary btn-sm">Reconectar</a><ActionButton action={disconnectPaperAction} confirm="Desconectar o Paper do CRM? As artes já importadas continuam nas aprovações." success="Paper desconectado.">Desconectar</ActionButton></div>
+            </> : <a href="/api/paper/connect" className="btn-primary btn-sm w-fit">Conectar Paper</a>}
+          </div>}
+
           {s === "empresa" && <div className="card p-5"><p className="font-medium mb-4">Dados da empresa</p>
             <ActionForm action={saveCompany} success="Dados salvos." className="grid sm:grid-cols-2 gap-4">
               <Field label="Nome"><input name="name" className="input" defaultValue={company.name} /></Field><Field label="Slogan"><input name="tagline" className="input" defaultValue={company.tagline ?? ""} /></Field>

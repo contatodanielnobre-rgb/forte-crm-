@@ -61,6 +61,17 @@ Configuração (uma vez, pelo administrador):
 
 Os tokens ficam no banco criptografados (AES-256-GCM, chave derivada do `AUTH_SECRET`).
 
+## Paper (paper.design) → Aprovações
+
+O Paper não tem API REST pública; o CRM usa o **servidor MCP remoto** do Paper (`https://mcp.paper.design`), com login OAuth (registro automático do cliente + PKCE em `login.paper.design`). Uma conta Paper vale para a agência toda.
+
+1. Um administrador abre **Configurações → Integrações → Conectar Paper** e entra com a conta da Forte no Paper. Não há variável de ambiente a configurar (opcional: `APP_URL` se usar domínio próprio).
+2. Opcional: cole o link/nome do arquivo de artes. Sem ele, o CRM usa o arquivo aberto por último na conta.
+3. Em **Aprovações → Nova aprovação → Do Paper**, marque os artboards na ordem do carrossel e clique em **Importar**. Cada arte é exportada em PNG e salva na gaveta das aprovações; daí em diante segue o fluxo normal (o link só vai ao cliente quando a equipe gerar e enviar).
+4. **Testar conexão** (em Integrações) mostra as ferramentas que o Paper oferece e a resposta bruta do arquivo, útil se o Paper mudar o formato.
+
+Os tokens ficam criptografados na tabela `settings` (chave `paper`). Não precisa de migração.
+
 ## Estrutura
 
 ```
