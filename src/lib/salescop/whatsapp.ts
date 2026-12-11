@@ -3,6 +3,8 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, t } from "@/db";
 import { logExecution } from "./log";
 import type { SalesCopSettings } from "./settings";
+import { whatsappProvider } from "@/lib/chat/provider";
+import { zernioSend } from "@/lib/chat/zernio";
 
 /**
  * Integração com a WhatsApp Business Cloud API (Meta).
@@ -13,7 +15,8 @@ import type { SalesCopSettings } from "./settings";
 const API = () => `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v25.0"}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
 export const normalizePhone = (p?: string | null) => { const d = (p ?? "").replace(/\D/g, ""); if (!d) return ""; return d.length <= 11 ? `55${d}` : d; };
 
-export function whatsappConfigured() { return !!(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID); }
+/** WhatsApp disponível por qualquer canal (Zernio ou Cloud API da Meta). */
+export function whatsappConfigured() { return whatsappProvider() !== null; }
 export function whatsappReady(settings: SalesCopSettings) { return whatsappConfigured() && settings.whatsapp.enabled; }
 
 export async function userByPhone(waId: string) {
@@ -40,7 +43,7 @@ export async function sendWhatsAppText(opts: { userId?: string; phone?: string; 
   let waId = normalizePhone(opts.phone), userId = opts.userId ?? null;
   if (opts.userId) { const [u] = await db.select({ phone: t.users.phone }).from(t.users).where(eq(t.users.id, opts.userId)); waId = normalizePhone(u?.phone); }
   if (!waId) { await logExecution({ kind: "whatsapp", action: "send", status: "BLOQUEADO", summary: "Usuário sem telefone cadastrado.", actorId: opts.actorId }); return { status: "BLOQUEADO" as const, reason: "Usuário sem telefone cadastrado." }; }
-  if (!whatsappConfigured()) { await logExecution({ kind: "whatsapp", action: "send", status: "BLOQUEADO", summary: "WhatsApp não configurado (WHATSAPP_TOKEN/WHATSAPP_PHONE_NUMBER_ID).", actorId: opts.actorId }); return { status: "BLOQUEADO" as const, reason: "Integração WhatsApp não configurada." }; }
+  if (!whatsappConfigured()) { await logExecution({ kind: "whatsapp", action: "send", status: "BLOQUEADO", summary: "WhatsApp não configurado (Zernio ou WHATSAPP_TOKEN/WHATSAPP_PHONE_NUMBER_ID).", actorId: opts.actorId }); return { status: "BLOQUEADO" as const, reason: "Integração WhatsApp não configurada." }; }
   // anti-duplicidade: mesma mensagem para o mesmo número nos últimos 10 min
   const [dup] = await db.select({ id: t.whatsappMessages.id, createdAt: t.whatsappMessages.createdAt }).from(t.whatsappMessages).where(and(eq(t.whatsappMessages.waId, waId), eq(t.whatsappMessages.direction, "OUT"), eq(t.whatsappMessages.body, opts.text))).orderBy(desc(t.whatsappMessages.createdAt)).limit(1);
   if (dup && Date.now() - +dup.createdAt < 10 * 60 * 1000) return { status: "IGNORADO" as const, reason: "Mensagem idêntica enviada há menos de 10 minutos." };
@@ -51,7 +54,9 @@ export async function sendWhatsAppText(opts: { userId?: string; phone?: string; 
     const payload = useTemplate
       ? { messaging_product: "whatsapp", to: waId, type: "template", template: { name: useTemplate.name, language: { code: useTemplate.language ?? "pt_BR" }, components: useTemplate.params?.length ? [{ type: "body", parameters: useTemplate.params.map((p) => ({ type: "text", text: p })) }] : [] } }
       : { messaging_product: "whatsapp", to: waId, type: "text", text: { preview_url: false, body: opts.text.slice(0, 4000) } };
-    const id = await post(payload);
+    const id = whatsappProvider() === "zernio"
+      ? (await zernioSend(waId, useTemplate ? { kind: "template", name: useTemplate.name, language: useTemplate.language ?? "pt_BR", params: useTemplate.params ?? [] } : { kind: "text", text: opts.text.slice(0, 4000) }, { idempotencyKey: `salescop-${row.id}` })).messageId
+      : await post(payload);
     await db.update(t.whatsappMessages).set({ status: "ENVIADA", waMessageId: id, payload }).where(eq(t.whatsappMessages.id, row.id));
     await logExecution({ kind: "whatsapp", action: opts.kind ?? "send", summary: `Mensagem enviada para ${waId}${useTemplate ? ` (template ${useTemplate.name})` : ""}.`, actorId: opts.actorId });
     return { status: "OK" as const, id };

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { asc } from "drizzle-orm";
-import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, Plug, ArrowUp, ArrowDown, Pencil, Plus } from "lucide-react";
+import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, Plug, ArrowUp, ArrowDown, Pencil, Plus, Inbox, RefreshCw } from "lucide-react";
 import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { PageHeader, Field, SubmitButton, Badge, Avatar } from "@/components/ui";
@@ -11,7 +11,9 @@ import { demoStats } from "@/lib/demo";
 import { ROLE_LABEL } from "@/lib/permissions";
 import { JOURNEY_STEPS, DEFAULT_STEP_DAYS } from "@/lib/services/journey";
 import { cn } from "@/lib/utils";
-import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, changeMyPassword, saveBank } from "./actions";
+import { getIntakeSettings } from "@/lib/services/lead-intake";
+import { CopyField } from "./lead-intake";
+import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, changeMyPassword, saveBank, rotateIntakeKey, saveIntakeDistribution } from "./actions";
 import { disconnectPaperAction, savePaperFile } from "./paper-actions";
 import { PaperDiagnostic } from "./paper-diagnostic";
 import { paperStatus } from "@/lib/paper/client";
@@ -19,7 +21,7 @@ import { fmtDate } from "@/lib/format";
 
 export const metadata = { title: "Configurações" };
 export const dynamic = "force-dynamic";
-const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["integracoes", "Integrações", Plug], ["demo", "Dados de demonstração", Database]] as const;
+const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["integracoes", "Integrações", Plug], ["entrada", "Entrada de leads", Inbox], ["demo", "Dados de demonstração", Database]] as const;
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ s?: string; paper?: string; msg?: string }> }) {
   await requirePage("settings.manage");
@@ -39,7 +41,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <Field label="Telefone"><input name="phone" className="input" defaultValue={u?.phone ?? ""} /></Field>
       <Field label="Perfil de acesso"><select name="role" className="input" defaultValue={u?.role ?? "COMERCIAL"}>{Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
       <Field label="Meta mensal individual (R$)" hint="0 = usa a meta global"><input name="monthlyGoal" type="number" step="0.01" className="input" defaultValue={u ? Number(u.monthlyGoal) : 0} /></Field>
-      <Field label={u ? "Nova senha (opcional)" : "Senha inicial"}><input name="password" type="password" className="input" minLength={6} required={!u} autoComplete="new-password" /></Field>
+      <Field label={u ? "Nova senha (opcional)" : "Senha inicial"}><input name="password" type="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" required={!u} autoComplete="new-password" /></Field>
       {u && <Field label="Situação"><select name="active" className="input" defaultValue={u.active ? "on" : "off"}><option value="on">Ativo</option><option value="off">Inativo (sem acesso)</option></select></Field>}
       <div className="sm:col-span-2 flex justify-end"><SubmitButton>{u ? "Salvar" : "Criar usuário"}</SubmitButton></div>
     </CloseOnDone>
@@ -57,12 +59,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <div className="grid lg:grid-cols-[240px_1fr] gap-5">
         <nav className="card p-2 h-fit">{SECTIONS.map(([k, l, I]) => <Link key={k} href={`?s=${k}`} className={cn("flex items-center gap-2 px-3 py-2 rounded-xl text-sm", s === k ? "bg-brand/10 text-brand font-medium" : "text-muted hover:text-fg hover:bg-surface-2")}><I size={16} />{l}</Link>)}</nav>
         <div className="space-y-5">
+          {s === "entrada" && <LeadIntakeSection />}
           {s === "seguranca" && <>
             <div className="card p-5"><p className="font-medium mb-1 flex items-center gap-2"><KeyRound size={16} className="text-brand" /> Nova senha</p><p className="text-sm text-muted mb-4">Troque a senha do seu acesso ao FORTE CRM.</p>
               <ActionForm action={changeMyPassword} reset success="Senha alterada com sucesso." className="grid sm:grid-cols-3 gap-4">
                 <Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" required /></Field>
-                <Field label="Nova senha"><input name="newPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
-                <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
+                <Field label="Nova senha"><input name="newPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
+                <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
                 <div className="sm:col-span-3 flex justify-end"><SubmitButton>Alterar senha</SubmitButton></div>
               </ActionForm></div>
             <div className="card p-5"><p className="font-medium mb-1 flex items-center gap-2"><Landmark size={16} className="text-brand" /> Dados bancários da empresa</p><p className="text-sm text-muted mb-4">Conta onde a Forte Company recebe os pagamentos dos clientes.</p>
@@ -136,6 +139,31 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <div className="flex flex-wrap gap-2">{!demo.hasDemo && <ActionButton className="btn-primary" action={loadDemo} success="Dados de demonstração carregados.">Carregar dados de demonstração</ActionButton>}{demo.hasDemo && <ActionButton className="btn-danger" confirm="Remover TODOS os dados de demonstração? Dados reais não são afetados." action={clearDemo} success="Dados de demonstração removidos."><Trash2 size={14} /> Remover dados de demonstração</ActionButton>}</div>
             <p className="text-xs text-muted">Usuários demo entram com a senha <code>demo1234</code> (ex.: rafael.demo@fortecompany.com.br — Comercial; marina.demo@… — Gestor; camila.demo@… — Operacional).</p></div>}
         </div>
+      </div>
+    </div>
+  );
+}
+
+async function LeadIntakeSection() {
+  const cfg = await getIntakeSettings();
+  const hook = `/api/leads/entrada?chave=${cfg.key}`;
+  return (
+    <div className="space-y-5">
+      <div className="card p-5 space-y-4">
+        <div><p className="font-medium">Página de contato pronta</p><p className="text-sm text-muted">Coloque na bio do Instagram, em anúncios ou no site. Quem preencher cai direto no Pipeline, na primeira etapa, e o vendedor recebe um aviso.</p></div>
+        <CopyField label="Link da página" path="/contato" hint="Para saber de onde veio, acrescente ?origem=Instagram&campanha=Nome-da-campanha no fim do link." />
+      </div>
+      <div className="card p-5 space-y-4">
+        <div><p className="font-medium">Site e Meta Ads (endereço de recebimento)</p><p className="text-sm text-muted">Use este endereço no formulário do seu site ou numa automação do Make, Zapier ou n8n ligada aos formulários do Meta Ads (Facebook e Instagram). Campos aceitos: nome, whatsapp, email, empresa, mensagem, origem e campanha.</p></div>
+        <CopyField label="Endereço (POST)" path={hook} hint="Guarde este endereço com cuidado: ele contém uma chave. Se vazar, troque a chave abaixo e atualize o site/automação." />
+        <ActionButton action={rotateIntakeKey} confirm="Trocar a chave? O endereço antigo para de funcionar." success="Chave trocada." className="btn-ghost btn-sm"><RefreshCw size={14} />Trocar chave</ActionButton>
+      </div>
+      <div className="card p-5">
+        <ActionForm action={saveIntakeDistribution} success="Salvo." className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="distribute" defaultChecked={cfg.distribute} /> Distribuir os leads entre os vendedores (perfil Comercial), um para cada, em rodízio</label>
+          <SubmitButton className="btn-secondary btn-sm">Salvar</SubmitButton>
+        </ActionForm>
+        <p className="text-xs text-muted mt-2">Desligado, os leads entram sem responsável e os gestores recebem o aviso para distribuir.</p>
       </div>
     </div>
   );
