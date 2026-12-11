@@ -2,13 +2,14 @@ import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { cloudConfigured, cloudDownloadMedia } from "./cloud-api";
+import { zernioConfigured, zernioDownload } from "./zernio";
 import { createMediaFromBuffer } from "./messages";
 import { getChatSettings, previewFor, toWaId, upsertConversation } from "./core";
 import { notify } from "@/lib/notify";
 import { stageByFlag } from "@/lib/services/leads";
 import { audit } from "@/lib/audit";
 
-type WaMedia = { id: string; mime_type?: string; sha256?: string; caption?: string; filename?: string; voice?: boolean };
+type WaMedia = { id: string; mime_type?: string; sha256?: string; caption?: string; filename?: string; voice?: boolean; url?: string /* Zernio: URL autenticada do anexo */ };
 type WaMessage = {
   id: string; from: string; timestamp?: string; type: string;
   text?: { body: string }; image?: WaMedia; audio?: WaMedia; video?: WaMedia; document?: WaMedia; sticker?: WaMedia;
@@ -68,10 +69,17 @@ export async function ingestChatWebhook(body: unknown) {
       let mediaId: string | null = null, error: string | null = null;
       if (media) {
         try {
-          if (!cloudConfigured()) throw new Error("WhatsApp não configurado para baixar a mídia.");
-          const dl = await cloudDownloadMedia(media.id);
+          let dl: { data: Buffer; mimeType: string; sha256?: string | null };
+          if (media.url) {
+            if (!zernioConfigured()) throw new Error("Zernio não configurado para baixar a mídia.");
+            const z = await zernioDownload(media.url);
+            dl = { ...z, mimeType: media.mime_type || z.mimeType, sha256: null };
+          } else {
+            if (!cloudConfigured()) throw new Error("WhatsApp não configurado para baixar a mídia.");
+            dl = await cloudDownloadMedia(media.id);
+          }
           const ext = (dl.mimeType.split("/")[1] ?? "bin").split(";")[0].replace("mpeg", "mp3");
-          const saved = await createMediaFromBuffer(dl.data, media.filename || `${type}-${m.id.slice(-8)}.${ext}`, dl.mimeType, null, { waMediaId: media.id, sha256: dl.sha256 });
+          const saved = await createMediaFromBuffer(dl.data, media.filename || `${type}-${m.id.slice(-8)}.${ext}`, dl.mimeType, null, { waMediaId: media.url ? null : media.id, sha256: dl.sha256 ?? null });
           mediaId = saved.id;
         } catch (err) { error = `Mídia não baixada: ${(err as Error).message}`; }
       }

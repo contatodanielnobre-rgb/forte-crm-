@@ -49,7 +49,7 @@ export function sanitizeAdForm(raw: unknown): AdForm {
     formats: formats.length ? [...new Set(formats)] : ["4:5"],
     codes,
     headline: clip(r.headline, 90), avoid: clip(r.avoid, 400),
-    count: Math.max(1, Math.min(8, Math.round(Number(r.count)) || 1)),
+    count: Math.max(1, Math.min(16, Math.round(Number(r.count)) || 1)),
   };
 }
 
@@ -220,6 +220,8 @@ export function adPlanUser(o: { form: AdForm; photos: { n: number; role: string;
     "# BRIEFING", adFormBlock(o.form), "",
     o.hasLogo ? "# LOGO: a primeira imagem anexa é a logo da empresa." : "# LOGO: a empresa não enviou logo; o nome será escrito como assinatura.",
     o.photos.length ? `# FOTOS DO CLIENTE (numeradas, vêm em seguida)\n${o.photos.map((p) => `FOTO ${p.n}: ${role(p.role)}${p.label ? ` · ${p.label}` : ""}`).join("\n")}\nUse em "photos" os números das que cada versão precisa. Produto, pessoa ou lugar enviados são os verdadeiros: não troque por genéricos.` : "# FOTOS DO CLIENTE: nenhuma. Descreva o produto com realismo, sem inventar marca ou rótulo.",
+    o.photos.some((p) => p.role === "avoid") ? `# IMAGENS PARA EVITAR\nAs fotos marcadas como "Evitar" mostram o que o cliente NÃO quer ver no anúncio (estilo, composição, cores, clima). Nunca as use em "photos" e não repita nada delas: escreva em "visual" de cada versão, em uma frase, o que fugir dessas imagens.` : "",
+    o.photos.some((p) => p.role === "identity") ? `# IDENTIDADE VISUAL DO CLIENTE (obrigatória)\nAs fotos marcadas como "Minha identidade visual" são artes que o cliente já publica e exige ver seguidas: mesma fonte, paleta, grade, molduras e acabamento. Planeje o conteúdo (ângulo, título, oferta, cena) com a sua inteligência, mas a FORMA vem delas. Cite no "visual" de cada versão qual layout da identidade usar. Não conte essas fotos como produto/pessoa/lugar.` : "",
     o.docs.length ? `# DOCUMENTOS ANEXOS (leia e use as informações, sem inventar): ${o.docs.join(", ")}` : "",
     o.site ? `# O QUE O SITE DA EMPRESA MOSTRA\n${o.site}` : "",
     o.research ? `# PESQUISA SOBRE A EMPRESA E O RAMO (confira antes de afirmar; preços e promessas só os do briefing)\n${o.research}` : "",
@@ -286,7 +288,7 @@ export function sanitizeAdConcepts(raw: unknown, o: { count: number; form: AdFor
 // =================================================================================================
 // Prompt da imagem
 // =================================================================================================
-export type AdRole = "master" | "logo" | "partner" | "product" | "person" | "place" | "style" | "other" | "draft" | "parent" | "type" | "client" | "marked";
+export type AdRole = "master" | "logo" | "partner" | "product" | "person" | "place" | "identity" | "style" | "other" | "draft" | "parent" | "type" | "client" | "marked";
 export interface AdAttach { role: AdRole; label?: string; take?: string }
 
 export function safeZone(format: string): string {
@@ -307,6 +309,7 @@ function attachBlock(a: AdAttach[]): string {
     product: (x) => `the client's REAL PRODUCT${x.label ? ` (${x.label})` : ""}. Keep its exact shape, proportions, colors, label, packaging text and details; only improve lighting and angle slightly. Do not invent a different product.`,
     person: (x) => `a REAL PERSON from the company${x.label ? ` (${x.label})` : ""}. Preserve the same face and identity, natural skin; clothing and pose may adapt to the scene.`,
     place: (x) => `the client's REAL PLACE${x.label ? ` (${x.label})` : ""}. Keep its architecture, signage and layout recognizable.`,
+    identity: (x) => `the CLIENT'S OWN VISUAL IDENTITY${x.label ? ` (${x.label})` : ""}: art the client already publishes and wants followed. Reproduce its look: the same typeface style (family feel, weight, case), the same palette and accent color, the same grid, frames, shapes, icons, badges and photo treatment. Pick the layout that best serves this ad and keep its structure; change ONLY the content (words, product, people, prices). Never copy its literal words, phone numbers, prices or photos. If the TYPOGRAPHY section names a font, use that font; otherwise match this identity's lettering.`,
     style: (x) => `STYLE REFERENCE from another advertiser${x.take ? ` (borrow only: ${x.take})` : ""}. Emulate the craft level; NEVER copy its texts, brand, product, people or exact layout, and NEVER copy its typefaces: the lettering comes only from the TYPOGRAPHY section and the type specimen.`,
     other: (x) => `supporting reference${x.label ? ` (${x.label})` : ""}.`,
     client: (x) => `CLIENT REFERENCE${x.label ? ` — ${x.label}` : ""}`,
@@ -485,12 +488,14 @@ export function pickModelImages(inputs: AdInput[], concept: AdConcept, draft: bo
   const partners = inputs.filter((i) => i.role === "partner").slice(0, 5);
   const photos = planPhotos(inputs);
   // "photos" do conceito usa a mesma numeração enviada ao planejador; o anúncio do concorrente nunca vai para o gerador
-  const chosen = concept.photos.map((n) => photos[n - 1]).filter((p) => p && p.role !== "competitor");
+  const chosen = concept.photos.map((n) => photos[n - 1]).filter((p) => p && p.role !== "competitor" && p.role !== "avoid");
   const main = chosen.length ? chosen : photos.filter((p) => p.role === "product").slice(0, 2);
   const limit = draft ? 3 : 8;
-  return [...logo, ...partners, ...main.slice(0, limit)].slice(0, AD_MAX_MODEL_IMAGES - 2);
+  // a identidade visual do cliente vai sempre, em qualquer versão (até 4 artes); a IA não escolhe por ela
+  const identity = inputs.filter((i) => i.role === "identity").slice(0, 4);
+  return [...logo, ...partners, ...identity, ...main.filter((p) => p.role !== "identity").slice(0, limit)].slice(0, AD_MAX_MODEL_IMAGES - 2);
 }
-export const planPhotos = (inputs: AdInput[]) => inputs.filter((i) => ["product", "person", "place", "other", "style", "competitor"].includes(i.role));
+export const planPhotos = (inputs: AdInput[]) => inputs.filter((i) => ["product", "person", "place", "other", "identity", "style", "competitor", "avoid"].includes(i.role));
 /** o cliente falou de concorrente (no pedido ou na legenda de alguma imagem)? só aí a IA pode mudar o papel de um anexo */
 export const mentionsRival = (...texts: string[]) => /concorr|rival|competidor|(de )?outra (empresa|marca|loja|ag[eê]ncia)/i.test(texts.join(" "));
 export const rivalNumbers = (raw: unknown, n: number) => [...new Set((Array.isArray(obj(raw).competitors) ? obj(raw).competitors as unknown[] : []).map(Number).filter((x) => Number.isInteger(x) && x >= 1 && x <= n))];

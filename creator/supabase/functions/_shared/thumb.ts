@@ -171,7 +171,13 @@ const pick = (v: unknown, allowed: string[], dflt = "auto") => (allowed.includes
 export interface ThumbForm {
   title: string; brief: string; categories: string[]; cast: ThumbCast[]; text_mode: string; text_custom?: string; lang?: string
   notes?: string; avoid?: string; count?: number; channel?: string; dir?: ThumbDirection
+  /** o que a pessoa quer ver na imagem, com as palavras dela (vale mais que as escolhas automáticas e é combinado com elas) */
+  wish?: string
 }
+/** máximo de ideias numa rodada e quantas a IA escreve por chamada (acima disso a rodada é dividida em lotes) */
+export const THUMB_MAX_IDEAS = 30;
+export const IDEA_BATCH = 8;
+export const ideaBatches = (n: number) => Math.max(1, Math.ceil(Math.max(1, n) / IDEA_BATCH));
 export const CAST_ROLES: Record<string, string> = { owner: "DONO DO CANAL (o rosto do criador)", story: "PERSONAGEM DA HISTÓRIA (protagonista do vídeo; o dono do canal NÃO aparece por causa dele)", support: "COADJUVANTE / outra pessoa" };
 export const SHOW_LABEL: Record<string, string> = { auto: "a IA decide o enquadramento", face: "só o rosto (close)", half: "meio corpo", full: "corpo inteiro" };
 export const TEXT_MODES: Record<string, string> = { auto: "A IA decide se leva texto (e qual) pela categoria", none: "SEM texto na thumbnail", custom: "Use EXATAMENTE o texto indicado" };
@@ -183,7 +189,7 @@ export function sanitizeThumbForm(raw: unknown): ThumbForm {
   const dir: ThumbDirection = { text_depth: pick(d.text_depth, ["auto", "behind", "front"]), text_area: pick(d.text_area, ["auto", ...Object.keys(TEXT_AREA_LABEL)]), text_font: clip(d.text_font, 60), text_color: hex(d.text_color) ?? "", lettering: LET_IDS.includes(clip(d.lettering, 30)) ? clip(d.lettering, 30) : "", background: pick(d.background, ["auto", ...Object.keys(BACKGROUND_LABEL)]), dominant_color: hex(d.dominant_color) ?? "", skeleton: Object.keys(SKELETON_LABEL).includes(clip(d.skeleton, 2)) ? clip(d.skeleton, 2) : "" };
   return {
     title: clip(r.title, 140), brief: clip(r.brief, 9000), categories: cats(r.categories, 3), cast, text_mode: ["auto", "none", "custom"].includes(String(r.text_mode)) ? String(r.text_mode) : "auto",
-    text_custom: clip(r.text_custom, 120), lang: clip(r.lang, 20) || "português do Brasil", notes: clip(r.notes, 800), avoid: clip(r.avoid, 400), count: Math.max(1, Math.min(8, Number(r.count) || 6)), channel: clip(r.channel, 120), dir,
+    text_custom: clip(r.text_custom, 120), lang: clip(r.lang, 20) || "português do Brasil", notes: clip(r.notes, 800), wish: clip(r.wish, 3000), avoid: clip(r.avoid, 400), count: Math.max(1, Math.min(THUMB_MAX_IDEAS, Number(r.count) || 6)), channel: clip(r.channel, 120), dir,
   };
 }
 
@@ -195,6 +201,7 @@ export function formBlock(f: ThumbForm): string {
     `- Texto na thumbnail: ${TEXT_MODES[f.text_mode] ?? TEXT_MODES.auto}${f.text_mode === "custom" && f.text_custom ? `: "${f.text_custom}"` : ""} (idioma: ${f.lang || "português do Brasil"})`,
     f.cast.length ? `- Pessoas disponíveis (cada uma com foto anexada):\n${f.cast.map((c) => `   • ${c.label} — ${CAST_ROLES[c.role]}; enquadramento: ${SHOW_LABEL[c.show]}${c.expression && c.expression !== "auto" ? `; EXPRESSÃO DEFINIDA: ${EXPRESSION_LABEL[c.expression]}` : ""}${c.gaze && c.gaze !== "auto" ? `; OLHAR DEFINIDO: ${GAZE_LABEL[c.gaze]}` : ""}${c.position && c.position !== "auto" ? `; POSIÇÃO DEFINIDA: ${POSITION_LABEL[c.position]}` : ""}${c.description ? `; traços: ${c.description}` : ""}`).join("\n")}` : "- Pessoas: nenhuma foto anexada (não invente rostos reais; use cenas, objetos, silhuetas ou personagens genéricos)",
     f.avoid ? `- Evitar: ${f.avoid}` : "", f.notes ? `- Observações do usuário (OBRIGATÓRIAS; interprete-as com as referências): ${f.notes}` : "",
+    f.wish ? `- PEDIDO LIVRE DO USUÁRIO (a ideia dele para a imagem, nas palavras dele; veja a regra do pedido livre na sua tarefa): ${f.wish}` : "",
     directionBlock(f),
   ].filter(Boolean).join("\n");
 }
@@ -241,6 +248,7 @@ ${o.baseDoc ? `# TREINAMENTO DA CASA (aprendido das thumbnails de referência)\n
 # SUA TAREFA AGORA
 Aplique o processo de ideação (seção 10) ao vídeo descrito e entregue ${o.count} CONCEITO(S) de thumbnail, cada um com um ângulo diferente. Decida a categoria (se o usuário não escolheu), o papel de cada personagem (dono do canal × personagem da história × sem pessoa), a expressão, a posição EXATA de cada elemento, o cenário, a paleta, a luz e se leva texto (e qual, com justificativa). Se o usuário forneceu texto exato, use-o; se escolheu "sem texto", não escreva texto. CONTROLES DO USUÁRIO: tudo que aparece em "DIREÇÃO DEFINIDA PELO USUÁRIO", nas pessoas (expressão/olhar/posição definidos) e nas observações é OBRIGATÓRIO e vale em todos os conceitos; interprete-o junto com a categoria, as referências e os exemplos reais (seção 23). O que NÃO foi definido você decide sozinho da melhor forma, sem deixar nada genérico. REGRAS DE NATURALIDADE: (1) cada conceito usa um estilo de lettering DIFERENTE (seção 15) e nunca a fonte itálica extra-pesada genérica; (2) siga os EXEMPLOS REAIS abaixo (lógica, posições e lettering de thumbnails de verdade do usuário) em vez de inventar fórmulas; (3) o image_brief NÃO pode conter nenhum texto além do headline/sub (descreva telas e painéis como formas e gráficos, sem palavras ou números extras); (4) objetos com lógica física e escala real; (5) luz com fonte plausível, pele e cenário fotográficos; (6) nada de neon espalhado nem cartões de interface flutuando. Use somente as pessoas com foto disponível, citando o nome exato.
 REGRAS DE PERSONAGEM, ASSUNTO, CORES E REFERÊNCIAS (novas, inegociáveis): (a) a foto de uma pessoa serve SÓ para o ROSTO (identidade): NUNCA herde dela a pose, os braços cruzados, a camiseta, o relógio, a tatuagem nem o fundo; (b) cada conceito define enquadramento, ângulo da cabeça, expressão e FIGURINO coerente com o tema e a época (capacete e farda para guerra, terno de época para política, jaleco para ciência, camisa social para negócios, casual só se o tema for cotidiano), e esses quatro itens são DIFERENTES entre os conceitos; (c) o ASSUNTO do vídeo precisa aparecer em grande: se fala de uma pessoa, objeto ou lugar histórico, ele é um elemento dominante (em "subjects"), como retrato restaurado e colorizado, pintura, estátua, mapa; se o vídeo cita pessoas históricas PELO NOME (presidentes, reis, líderes), pelo menos metade dos conceitos mostra o retrato restaurado e colorizado dessas pessoas, grande, ao lado ou atrás do apresentador (como nas thumbnails de história do usuário), e os demais podem usar objetos, mapas e cenas; (d) CORES: derive a paleta do assunto específico e das referências que você escolheu (preencha "palette_from"); NÃO use vermelho e branco por padrão em tema histórico, nem repita a família de cor dominante das thumbnails recentes listadas; cada conceito tem uma paleta própria; (e) REFERÊNCIAS: você está VENDO thumbnails reais numeradas (REF n). Para cada conceito escolha de 1 a 3 REFs e diga em "refs" o que emular de cada uma (letras, composição, luz, paleta, fundo, enquadramento do rosto…), variando as escolhas entre os conceitos e preferindo as do mesmo tipo de assunto.
+PEDIDO LIVRE E IMAGENS ETIQUETADAS (regra do usuário, inegociável): se existir "PEDIDO LIVRE DO USUÁRIO", ele é a IDEIA do usuário para esta imagem, escrita com as palavras dele, e vale MAIS do que qualquer escolha marcada como "a IA decide" ou automática (cena, personagem, texto, fundo, cor, composição). Faça assim: (1) EXTRAIA tudo que ele pediu (elementos, lugares na imagem, texto, clima, cores) e garanta que TODOS esses elementos apareçam em TODOS os conceitos, nos lugares que ele indicou; (2) INTERPRETE em vez de copiar: ele pode não saber dizer em termos de design, então traduza o desejo em direção de arte profissional (enquadramento, escala, luz, contraste, hierarquia) e melhore o que ele disse sem desrespeitar; (3) COMBINE com as outras respostas: o que o pedido livre não toca continua valendo (pessoa escolhida, texto exato, fonte, direção definida) e o que ninguém definiu VOCÊ decide (ex.: se ele não falou de cores e deixou a cor automática, escolha as cores pelo assunto e pelas referências, respeitando os elementos que ele pediu); (4) se o pedido livre e uma escolha explícita dos outros passos se contradisserem, o pedido livre vence, exceto o "texto exato" digitado, que só muda se o pedido livre trouxer outro texto; (5) cada conceito dá um ângulo e uma execução DIFERENTES do mesmo desejo (não repita a mesma cena com pequenas trocas). IMAGENS ETIQUETADAS (lista "IMAGENS ANEXAS PELO USUÁRIO"): cada imagem tem uma etiqueta e você a trata assim: identidade = siga a forma (fonte, cores, estilo, acabamento) e troque o conteúdo; usar na arte = o elemento entra como é, no lugar que o pedido livre indicar (se não indicou, escolha o lugar de maior leitura sem tapar o rosto); outro canal = entenda a estrutura e faça DIFERENTE; inspiração = absorva a sensação; minha anterior = corrija o que a enfraquece; EVITAR = não repita nada daquela imagem (estilo, composição, cores, clima) e escreva no image_brief de cada conceito, em uma frase, o que fugir dela. A ORDEM da lista é a prioridade: a primeira pesa mais.
 Responda SOMENTE em JSON válido, em português do Brasil:
 {
   "analysis": "2–3 frases: promessa/conflito central do vídeo, emoção dominante, categoria escolhida e por quê",
@@ -280,7 +288,7 @@ export function exemplarsBlock(list: { obs: ThumbObs; tags: string[] }[], catego
 }
 
 export function thumbIdeateUser(o: { form: ThumbForm; inputs: { role: string; note?: string | null }[]; refine?: { previous: unknown; feedback: string } | null; used?: string[]; exemplars?: string; recent?: string; candidates?: string }): string {
-  const t: Record<string, string> = { competitor: "Thumbnail de OUTRO canal (referência de estrutura; faça diferente)", inspiration: "Inspiração (absorva a sensação/composição, não o conteúdo)", own: "Uma thumbnail anterior do usuário (melhore)" };
+  const t: Record<string, string> = { identity: "IDENTIDADE VISUAL DO CLIENTE (obrigatória: siga igual a fonte, as cores, o estilo e o acabamento; você continua pensando o conteúdo e a ideia; só a forma vem daqui)", use: "ELEMENTO PARA USAR NA ARTE (ex.: a logo de uma marca, um objeto ou produto): ele entra na imagem exatamente como é, sem redesenhar; decida onde e em que tamanho pelo pedido livre", avoid: "EVITAR (o usuário NÃO quer algo parecido com esta imagem: nem o estilo, nem a composição, nem as cores, nem o clima; no image_brief de cada conceito escreva em palavras o que fugir dela)", competitor: "Thumbnail de OUTRO canal (referência de estrutura; faça diferente)", inspiration: "Inspiração (absorva a sensação/composição, não o conteúdo)", own: "Uma thumbnail anterior do usuário (melhore)" };
   const parts = [`# VÍDEO\n${formBlock(o.form)}\n\n# O QUE O VÍDEO VAI FALAR (explicação do usuário)\n${o.form.brief || "(não explicou)"}`];
   if (o.inputs.length) parts.push(`# IMAGENS ANEXAS PELO USUÁRIO\n${o.inputs.map((i, n) => `${n + 1}. ${t[i.role] ?? i.role}${i.note ? ` — nota: ${i.note}` : ""}`).join("\n")}`);
   if (o.exemplars) parts.push(o.exemplars);
@@ -352,13 +360,15 @@ export function applyDirection(c: ThumbConcept, form: ThumbForm, i = 0): ThumbCo
 // =================================================================================================
 // IMAGEM
 // =================================================================================================
-export interface ThumbAttach { role: "cast" | "style" | "inspiration" | "competitor" | "own" | "parent" | "type"; label?: string | null; description?: string | null; castRole?: string; note?: string | null }
+export interface ThumbAttach { role: "cast" | "style" | "identity" | "use" | "avoid" | "inspiration" | "competitor" | "own" | "parent" | "type"; label?: string | null; description?: string | null; castRole?: string; note?: string | null }
 export function thumbAttachmentsBlock(list: ThumbAttach[]): string {
   if (!list.length) return "";
   const lines = list.map((a, i) => {
     const n = i + 1;
     if (a.role === "cast") return `- Image ${n} — FACE ID of "${a.label || "person"}" (${a.castRole === "story" ? "story character" : a.castRole === "support" ? "supporting person" : "channel host"}): reproduce EXACTLY this face (features, skull shape, hair, beard, skin tone, age). Use ONLY the face. IGNORE the pose, arms, clothing, accessories, watch, tattoos and background of this image: they are NOT part of the scene and must NOT be copied. Dress, pose and frame the person as specified in the scene.${a.description ? ` Face details: ${a.description}` : ""}`;
     if (a.role === "style") return `- Image ${n} — REAL REFERENCE THUMBNAIL from a top channel. Take from it: ${a.note || "craft, framing, lighting, color grading, depth and text treatment"}. Match its level of finish and professionalism (cutout light, glow, retouched portraits, dimensional background, headline scale). NEVER copy its people, words, logos or exact scene.`;
+    if (a.role === "identity") return `- Image ${n} — the CLIENT'S OWN VISUAL IDENTITY (a thumbnail they already publish and want followed). Reproduce its look: the same lettering style, color palette and accent, the same composition logic, text treatment, effects and finish. Change ONLY the content (subject, words, faces, objects) for this video; never copy its literal text or photo. When it conflicts with the other references, this identity wins.`;
+    if (a.role === "use") return `- Image ${n} — ELEMENT TO USE IN THE ART${a.note ? ` (${a.note})` : ""}: this is a real asset (a logo, object or product the user wants shown). Place it in the scene exactly as it is, recognizable, with its real shape and colors, redrawing nothing. Its position and size come from the user's request below.`;
     if (a.role === "type") return `- Image ${n} — TYPE SPECIMEN: the headline must be written with EXACTLY these letterforms (same font family, weight, width and proportions). Only the color, texture and finish may follow the style described in the scene.`;
     if (a.role === "parent") return `- Image ${n} — the CURRENT THUMBNAIL: base of the adjustment.`;
     if (a.role === "competitor") return `- Image ${n} — thumbnail from ANOTHER channel: structure reference only; do something DIFFERENT and copy nothing.`;
@@ -387,6 +397,7 @@ export function buildThumbPrompt(o: { form: ThumbForm; concept: ThumbConcept; in
   const chars = c.characters.filter((x) => x.who && !/sem pessoa/i.test(x.who)).map((x) => `- ${x.who}: ${[x.placement && `placement: ${x.placement}`, x.framing && `framing: ${x.framing}`, x.angle && `head angle: ${x.angle}`, x.expression && `expression: ${x.expression}`, x.gaze && `gaze: ${x.gaze}`, x.pose && `pose: ${x.pose}`, x.outfit && `WARDROBE (new, not from the photo): ${x.outfit}`].filter(Boolean).join("; ")}`).join("\n");
   const subj = (c.subjects ?? []).map((x) => `- ${x.who}: ${x.how}`).join("\n");
   const user = directionBlock(o.form).startsWith("- DIREÇÃO DEFINIDA") ? `\n## USER CHOICES (override anything else)\n${directionBlock(o.form).split("\n").slice(1).join("\n")}\n` : "";
+  const wishBlock = o.form.wish?.trim() ? `\n## THE USER'S OWN REQUEST FOR THIS IMAGE (every element they asked for must be visibly present, in the places they described; interpret it as a professional art director, do not copy their wording as text onto the image)\n${o.form.wish.trim().slice(0, 2400)}\n` : "";
   return `# TASK
 Create ONE YouTube thumbnail (16:9, concept ${o.index} of ${o.total}) at the quality of a top channel's Photoshop work${o.form.channel ? ` (channel: ${o.form.channel})` : ""}.
 
@@ -402,7 +413,7 @@ ${chars ? `- People (identity comes ONLY from the face image; everything below i
 ${c.elements.length ? `- Elements: ${c.elements.join("; ")}\n` : ""}- Palette: ${c.colors.join(", ") || "derive from the subject and the references"}${c.palette_from ? ` (${c.palette_from})` : ""}
 - ${text}
 ${c.objects ? `- Object logic: ${c.objects}\n` : ""}${c.skeleton ? `- Layout skeleton: ${c.skeleton}\n` : ""}- Art direction: ${c.image_brief}
-${user}
+${user}${wishBlock}
 ${THUMB_RULES}
 ${o.learned ? `\n## LEARNED FROM THE USER'S TRAINING (follow)\n${o.learned}\n` : ""}`.trim();
 }

@@ -184,12 +184,16 @@ export const GOAL_LABEL: Record<string, string> = { auto: "a IA decide pela cate
 export const MASCOT_LABEL: Record<string, string> = { auto: "a IA decide se o mascote combina com a marca", yes: "CRIAR um mascote para a marca", no: "SEM mascote" };
 export interface LayoutUrl { url: string; role: "current" | "competitor" | "inspiration" }
 export interface LayoutForm {
+  /** false = "criar do zero" (não usar a identidade visual salva da empresa) */
+  identity?: boolean
   business: string; segment: string; about: string; offer: string; audience: string; goal: string; categories: string[]; tone: string
   style_ids: string[]; style_notes: string; palette_mode: "auto" | "custom" | "keep"; palette: string[]; font_heading: string; font_body: string
   pages: string[]; sections_wanted: string; mascot: string; mascot_desc: string; format: "desktop" | "mobile"; urls: LayoutUrl[]
   keep: string; change: string; copy_mode: "auto" | "keep"; lang: string; notes: string; avoid: string
+  /** o que a pessoa quer ver no site, com as palavras dela */
+  wish: string
 }
-export const emptyLayoutForm = (): LayoutForm => ({ business: "", segment: "", about: "", offer: "", audience: "", goal: "auto", categories: [], tone: "", style_ids: [], style_notes: "", palette_mode: "auto", palette: [], font_heading: "", font_body: "", pages: ["home"], sections_wanted: "", mascot: "auto", mascot_desc: "", format: "desktop", urls: [], keep: "", change: "", copy_mode: "auto", lang: "português do Brasil", notes: "", avoid: "" });
+export const emptyLayoutForm = (): LayoutForm => ({ business: "", segment: "", about: "", offer: "", audience: "", goal: "auto", categories: [], tone: "", style_ids: [], style_notes: "", palette_mode: "auto", palette: [], font_heading: "", font_body: "", pages: ["home"], sections_wanted: "", mascot: "auto", mascot_desc: "", format: "desktop", urls: [], keep: "", change: "", copy_mode: "auto", lang: "português do Brasil", notes: "", avoid: "", wish: "" });
 export function sanitizeLayoutForm(raw: unknown): LayoutForm {
   const r = rec(raw), d = emptyLayoutForm();
   const pick = <T extends string>(v: unknown, ok: readonly T[], dflt: T): T => (ok.includes(String(v) as T) ? (String(v) as T) : dflt);
@@ -199,7 +203,7 @@ export function sanitizeLayoutForm(raw: unknown): LayoutForm {
     font_heading: clip(r.font_heading, 60), font_body: clip(r.font_body, 60), pages: arr(r.pages, 8, 40).length ? arr(r.pages, 8, 40) : ["home"], sections_wanted: clip(r.sections_wanted, 800),
     mascot: Object.keys(MASCOT_LABEL).includes(String(r.mascot)) ? String(r.mascot) : "auto", mascot_desc: clip(r.mascot_desc, 500), format: pick(r.format, ["desktop", "mobile"] as const, "desktop"),
     urls: (Array.isArray(r.urls) ? r.urls : []).map((u) => { const x = rec(u); return { url: clip(x.url, 300), role: pick(x.role, ["current", "competitor", "inspiration"] as const, "inspiration") }; }).filter((u) => u.url).slice(0, 6),
-    keep: clip(r.keep, 800), change: clip(r.change, 800), copy_mode: pick(r.copy_mode, ["auto", "keep"] as const, "auto"), lang: clip(r.lang, 30) || d.lang, notes: clip(r.notes, 1200), avoid: clip(r.avoid, 500),
+    keep: clip(r.keep, 800), change: clip(r.change, 800), copy_mode: pick(r.copy_mode, ["auto", "keep"] as const, "auto"), lang: clip(r.lang, 30) || d.lang, notes: clip(r.notes, 1200), avoid: clip(r.avoid, 500), wish: clip(r.wish, 3000),
   };
 }
 
@@ -217,7 +221,7 @@ export function layoutFormBlock(f: LayoutForm): string {
     `- Mascote: ${MASCOT_LABEL[f.mascot] ?? MASCOT_LABEL.auto}${f.mascot === "yes" && f.mascot_desc ? ` (ideia do usuário: ${f.mascot_desc})` : ""}`,
     f.keep ? `- MANTER do site atual: ${f.keep}` : "", f.change ? `- MUDAR/MELHORAR: ${f.change}` : "", `- Textos: ${f.copy_mode === "keep" ? "reaproveite os textos reais do site atual (ajuste só o necessário)" : "reescreva a copy com foco em conversão, usando fatos reais do site atual e do negócio"}; idioma: ${f.lang}`,
     f.urls.length ? `- Links informados: ${f.urls.map((u) => `${u.role === "current" ? "site atual" : u.role === "competitor" ? "concorrente" : "inspiração"} ${u.url}`).join("; ")}` : "",
-    f.avoid ? `- Evitar: ${f.avoid}` : "", f.notes ? `- Observações do usuário (OBRIGATÓRIAS; interprete-as com as referências): ${f.notes}` : "",
+    f.avoid ? `- Evitar: ${f.avoid}` : "", f.wish ? `- PEDIDO LIVRE DO USUÁRIO (a ideia dele para o site, nas palavras dele; veja a regra do pedido livre na sua tarefa): ${f.wish}` : "", f.notes ? `- Observações do usuário (OBRIGATÓRIAS; interprete-as com as referências): ${f.notes}` : "",
   ].filter(Boolean).join("\n");
 }
 
@@ -306,7 +310,7 @@ Responda SOMENTE em JSON válido:
 }
 
 export function layoutPlanUser(o: { form: LayoutForm; analysis?: LayoutSiteAnalysis | null; sites?: string; inputs: { role: string; note?: string | null }[]; refine?: { previous: unknown; feedback: string } | null }): string {
-  const t: Record<string, string> = { current: "Print do SITE ATUAL do cliente", competitor: "Site de CONCORRENTE (referência de estrutura; faça diferente)", inspiration: "Inspiração visual (absorva a sensação, não o conteúdo)" };
+  const t: Record<string, string> = { identity: "IDENTIDADE VISUAL da empresa (artes que ela já usa): siga a paleta, a tipografia e o estilo; você continua planejando a estrutura e o conteúdo do site", current: "Print do SITE ATUAL do cliente", competitor: "Site de CONCORRENTE (referência de estrutura; faça diferente)", inspiration: "Inspiração visual (absorva a sensação, não o conteúdo)", avoid: "EVITAR (o usuário NÃO quer um site parecido com esta imagem: nem a estrutura, nem o estilo, nem as cores; escreva no plano, em uma frase, o que fugir dela)" };
   const parts = [`# PROJETO\n${layoutFormBlock(o.form)}`];
   if (o.analysis) parts.push(analysisBlock(o.analysis));
   if (o.sites) parts.push(`# TEXTO DAS PÁGINAS INFORMADAS POR LINK (use para entender o negócio; não copie)\n${o.sites}`);
@@ -338,7 +342,7 @@ export function sanitizeLayoutPlan(raw: unknown, form: LayoutForm): LayoutPlan {
 // =================================================================================================
 // IMAGENS
 // =================================================================================================
-export interface LayoutAttach { role: "system" | "mascot" | "anchor" | "current" | "style" | "competitor" | "inspiration" | "parent" | "type"; note?: string | null }
+export interface LayoutAttach { role: "system" | "identity" | "mascot" | "anchor" | "current" | "style" | "competitor" | "inspiration" | "parent" | "type"; note?: string | null }
 export function layoutAttachmentsBlock(list: LayoutAttach[]): string {
   if (!list.length) return "";
   const lines: string[] = []; let i = 0;
@@ -350,6 +354,7 @@ export function layoutAttachmentsBlock(list: LayoutAttach[]): string {
       i = j + 1; continue;
     }
     if (a.role === "system") lines.push(`- Imagem ${n} — GUIA DE ESTILO aprovado deste projeto: use EXATAMENTE a mesma paleta, tipografia, estilo de botões, cartões, ícones, cantos e sombras.`);
+    else if (a.role === "identity") lines.push(`- Imagem ${n} — IDENTIDADE VISUAL que a empresa já usa (artes dela): o site precisa ter a mesma paleta, a mesma família de tipografia, o mesmo estilo de formas, ícones e acabamento. Reproduza a LINGUAGEM, nunca o conteúdo (textos, nomes, preços, fotos). Em conflito com as referências do treino, esta vence.`);
     else if (a.role === "type") lines.push(`- Imagem ${n} — AMOSTRA TIPOGRÁFICA: os títulos e o texto do site devem usar EXATAMENTE estas famílias de letras (mesmo desenho e peso).`);
     else if (a.role === "mascot") lines.push(`- Imagem ${n} — MASCOTE da marca: quando o mascote aparecer, use ESTE MESMO personagem (forma, cores, rosto, estilo), mudando só pose e expressão.`);
     else if (a.role === "anchor") lines.push(`- Imagem ${n} — SEÇÃO JÁ APROVADA deste mesmo site (${a.note ?? "hero"}): a nova seção precisa parecer da MESMA página: mesmo cabeçalho/estilo, mesmas cores, fontes, botões, cartões, ícones, cantos e sombras. Não repita a composição dela e use fotografias, pessoas e ilustrações DIFERENTES das dela (nunca reaproveite a mesma foto).`);
