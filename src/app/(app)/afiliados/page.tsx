@@ -74,7 +74,7 @@ export default async function AffiliatesPage() {
             <AffForm action={createAffiliate} success="Afiliado cadastrado. Envie o e-mail e a senha inicial para ele." className="space-y-3">
               <Field label="Nome"><input name="name" className="input" required /></Field>
               <div className="grid grid-cols-2 gap-3"><Field label="E-mail (login)"><input name="email" type="email" className="input" required /></Field><Field label="WhatsApp"><input name="phone" className="input" /></Field></div>
-              <div className="grid grid-cols-2 gap-3"><Field label="CPF/CNPJ"><input name="document" className="input" /></Field><Field label="Senha inicial"><input name="password" className="input" minLength={6} required /></Field></div>
+              <div className="grid grid-cols-2 gap-3"><Field label="CPF/CNPJ"><input name="document" className="input" /></Field><Field label="Senha inicial"><input name="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" required /></Field></div>
               <Field label="% total para dividir" hint={`Vazio = padrão do programa (${settings.maxPercent}%).`}><input name="maxPercent" type="number" step="0.5" min={0} max={100} className="input" /></Field>
               <Field label="Observações"><textarea name="notes" className="input" rows={2} /></Field>
               <div className="flex justify-end"><SubmitButton>Cadastrar</SubmitButton></div>

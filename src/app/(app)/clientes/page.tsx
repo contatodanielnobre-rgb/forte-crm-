@@ -2,6 +2,7 @@ import Link from "next/link";
 import { and, asc, desc, eq, ilike, or, inArray } from "drizzle-orm";
 import { Plus, Users } from "lucide-react";
 import { db, t } from "@/db";
+import { clientStatusEnum } from "@/db/schema";
 import { requirePage } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { PageHeader, Badge, Avatar, Progress, Empty } from "@/components/ui";
@@ -32,7 +33,9 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
     (await db.select({ id: t.appointments.clientId }).from(t.appointments).where(eq(t.appointments.ownerId, user.id))).forEach((r) => r.id && ids.add(r.id));
     conds.push(ids.size ? inArray(t.clients.id, [...ids]) : eq(t.clients.id, "__none__"));
   }
-  if (sp.status) conds.push(eq(t.clients.status, sp.status as "ATIVO"));
+  // aceita "Encerrado", "encerrado" etc. e ignora valores desconhecidos em vez de quebrar a tela
+  const statusFilter = clientStatusEnum.enumValues.find((v) => v === String(sp.status ?? "").trim().toUpperCase());
+  if (statusFilter) conds.push(eq(t.clients.status, statusFilter));
   if (sp.q) conds.push(or(ilike(t.clients.name, `%${sp.q}%`), ilike(t.clients.company, `%${sp.q}%`), ilike(t.clients.email, `%${sp.q}%`), ilike(t.clients.cnpj, `%${sp.q}%`))!);
   const clients = await db.query.clients.findMany({ where: conds.length ? and(...conds) : undefined, orderBy: [desc(t.clients.createdAt)], with: { owner: { columns: { name: true, avatarUrl: true } }, journeySteps: true, contract: true, installments: true } });
   const users = await db.select({ id: t.users.id, name: t.users.name }).from(t.users).where(eq(t.users.active, true)).orderBy(asc(t.users.name));
@@ -43,7 +46,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
     <div>
       <PageHeader title="Clientes" subtitle={`${counts.total} clientes · ${counts.ativos} ativos · ${counts.onboarding} em onboarding · ${counts.atrasados} com pagamento em atraso`}
         actions={<>
-          <form className="flex gap-2"><input name="q" defaultValue={sp.q} placeholder="Buscar..." className="input h-9 w-44" /><select name="status" defaultValue={sp.status ?? ""} className="input h-9 w-36"><option value="">Todos status</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select><button className="btn-secondary btn-sm h-9">Filtrar</button></form>
+          <form className="flex gap-2"><input name="q" defaultValue={sp.q} placeholder="Buscar..." className="input h-9 w-44" /><select name="status" defaultValue={statusFilter ?? ""} className="input h-9 w-36"><option value="">Todos status</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select><button className="btn-secondary btn-sm h-9">Filtrar</button></form>
           {can(user.role, "clients.manage") && <ModalButton label="Novo cliente" title="Novo cliente" icon={<Plus size={14} />} size="lg"><ClientForm users={users} services={services} action={createClient} /></ModalButton>}
         </>} />
       {clients.length === 0 ? <div className="card"><Empty icon={Users} title="Nenhum cliente encontrado" hint="Clientes são criados automaticamente quando uma venda é fechada no pipeline, ou manualmente por aqui." /></div> : (

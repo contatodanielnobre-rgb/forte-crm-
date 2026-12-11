@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db, t } from "@/db";
 import { requirePermission, requireUser } from "@/lib/auth";
 import { can } from "@/lib/permissions";
+import { disablePortal, ensurePortalToken, portalPath, regeneratePortalToken } from "@/lib/portal";
 import { audit } from "@/lib/audit";
 import { notify, notifyManagers } from "@/lib/notify";
 import { saveFile } from "@/lib/storage";
@@ -261,4 +262,23 @@ export async function flagOverdue() {
   // utilitário chamado pelas páginas: recalcula atrasos e avisa gestores (idempotente por dia)
   await recalcInstallmentStatuses();
   void notifyManagers;
+}
+
+// ── Portal do cliente ──
+export async function getPortalLink(clientId: string) {
+  await assertClientAccess(clientId, "clients.manage");
+  return portalPath(await ensurePortalToken(clientId));
+}
+export async function regeneratePortalLink(clientId: string) {
+  const { user } = await assertClientAccess(clientId, "clients.manage");
+  const token = await regeneratePortalToken(clientId);
+  await audit(user.id, "update", "client", clientId, "Link do Portal do cliente trocado");
+  reval(clientId);
+  return portalPath(token);
+}
+export async function disablePortalLink(clientId: string) {
+  const { user } = await assertClientAccess(clientId, "clients.manage");
+  await disablePortal(clientId);
+  await audit(user.id, "update", "client", clientId, "Portal do cliente desativado");
+  reval(clientId);
 }
