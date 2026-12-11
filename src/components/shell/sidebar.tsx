@@ -7,10 +7,11 @@ import { useUiPrefs } from "./ui-prefs-provider";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/db/schema";
 import { can, type Permission } from "@/lib/permissions";
-import { Megaphone } from "lucide-react";
+import { Megaphone, Building2 } from "lucide-react";
 
 export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; perm: Permission }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, perm: "dashboard.view" },
+  { href: "/escritorio", label: "Escritório virtual", icon: Building2, perm: "dashboard.view" },
   { href: "/forte-chat", label: "FORTE CHAT", icon: MessageCircle, perm: "chat.view" },
   { href: "/forte-chat/tarefas", label: "Minhas Tarefas", icon: ListChecks, perm: "chat.view" },
   { href: "/tarefas", label: "Organizador de Tarefas", icon: ClipboardList, perm: "tasks.view" },
