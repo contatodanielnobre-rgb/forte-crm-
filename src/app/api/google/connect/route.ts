@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SignJWT } from "jose";
+import { authSecret } from "@/lib/secret";
 import { getSession } from "@/lib/auth";
 import { authUrl, googleConfigured, googleRedirectUri } from "@/lib/google/calendar";
 
 export const dynamic = "force-dynamic";
-const secret = () => new TextEncoder().encode(process.env.AUTH_SECRET || "dev-secret-change-me");
+const secret = () => authSecret();
 
 /** Inicia o OAuth do Google para o usuário logado. */
 export async function GET(req: NextRequest) {

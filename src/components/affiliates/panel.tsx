@@ -338,8 +338,8 @@ export function AffiliatePanel({ data, origin, mode = "affiliate", adminBankActi
               <ActionForm action={updateMyPassword} success="Senha alterada." className="space-y-3">
                 <Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" required /></Field>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Nova senha"><input name="newPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
-                  <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={6} className="input" autoComplete="new-password" required /></Field>
+                  <Field label="Nova senha"><input name="newPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
+                  <Field label="Repita a nova senha"><input name="confirmPassword" type="password" minLength={8} placeholder="Mín. 8, com letras e números" className="input" autoComplete="new-password" required /></Field>
                 </div>
                 <div className="flex justify-end"><SubmitButton className="btn-secondary">Alterar senha</SubmitButton></div>
               </ActionForm>
@@ -359,7 +359,7 @@ export function AffiliatePanel({ data, origin, mode = "affiliate", adminBankActi
             <p className="text-xs text-muted pt-2 border-t border-line">Trocar senha (opcional)</p>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" /></Field>
-              <Field label="Nova senha"><input name="newPassword" type="password" className="input" autoComplete="new-password" /></Field>
+              <Field label="Nova senha"><input name="newPassword" type="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" autoComplete="new-password" /></Field>
             </div>
             <div className="flex justify-end"><SubmitButton>Salvar</SubmitButton></div>
           </ActionForm>
