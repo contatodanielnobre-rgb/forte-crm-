@@ -7,6 +7,8 @@ import { revalidatePath } from "next/cache";
 import { db, t } from "@/db";
 import { requirePermission, requireUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { audit } from "@/lib/audit";
+import { createId } from "@/lib/id";
+import { saveIntakeSettings } from "@/lib/services/lead-intake";
 import { saveFile } from "@/lib/storage";
 import { loadDemoData, clearDemoData } from "@/lib/demo";
 import { optStr, money, intField, fd as toObj } from "@/lib/zod";
@@ -145,3 +147,16 @@ export async function saveScoring(fd: FormData) {
 // ── Demo ──
 export async function loadDemo() { const user = await requirePermission("demo.manage"); await loadDemoData(user.id); await audit(user.id, "create", "demo", null, "Dados de demonstração carregados"); revalidatePath("/", "layout"); }
 export async function clearDemo() { const user = await requirePermission("demo.manage"); const r = await clearDemoData(); await audit(user.id, "delete", "demo", null, `Dados demo removidos (${r.users} usuários, ${r.leads} leads, ${r.clients} clientes)`); revalidatePath("/", "layout"); }
+
+// ── Entrada automática de leads ──
+export async function rotateIntakeKey() {
+  const user = await requirePermission("settings.manage");
+  await saveIntakeSettings({ key: createId(32) });
+  await audit(user.id, "update", "settings", "leadIntake", "Chave da entrada de leads trocada");
+  revalidatePath("/configuracoes");
+}
+export async function saveIntakeDistribution(fd: FormData) {
+  await requirePermission("settings.manage");
+  await saveIntakeSettings({ distribute: fd.get("distribute") === "on" });
+  revalidatePath("/configuracoes");
+}
