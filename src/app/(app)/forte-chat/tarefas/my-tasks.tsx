@@ -3,7 +3,10 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isToday } from "date-fns";
-import { Plus, Pencil, MessageCircle, ListChecks, CheckCircle2 } from "lucide-react";
+import { Plus, Pencil, MessageCircle, ListChecks, CheckCircle2, LayoutGrid, Table2, SlidersHorizontal } from "lucide-react";
+import { useUiPrefs } from "@/components/shell/ui-prefs-provider";
+import { ACTIVITY_COLUMNS } from "@/lib/ui-prefs";
+import { typeLabel } from "@/components/chat/contact-panel";
 import { Modal, Badge } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { fmtDateTime, fmtDate } from "@/lib/format";
@@ -12,6 +15,7 @@ import { TaskForm, TASK_TYPE_OPTS, type TaskEdit } from "@/components/chat/task-
 import { TaskRow, TASK_STATUS } from "@/components/chat/contact-panel";
 import type { MediaInfo, UserOpt } from "@/components/chat/client-api";
 import { setTaskStatus } from "@/app/(app)/agenda/actions";
+import { completeScheduledTask } from "@/app/(app)/forte-chat/actions";
 
 type T = { id: string; title: string; type: string; status: string; runAt: string; description: string | null; recurrence: string; lastError: string | null; assigneeId: string | null; conversationId: string | null; leadId: string | null; clientId: string | null; executedAt: string | null; attempts: number;
   assignee: { id: string; name: string } | null; lead: { id: string; name: string } | null; client: { id: string; name: string } | null; conversation: { id: string; waId: string; profileName: string | null } | null; media: MediaInfo | null; attemptsLog: { id: string; status: string; detail: string | null; startedAt: string }[] };
@@ -20,6 +24,8 @@ type F = { responsavel: string; tipo: string; status: string; de: string; ate: s
 
 export function MyTasks({ tasks, other, users, me, canAssign, blobEnabled, filters }: { tasks: T[]; other: O[]; users: UserOpt[]; me: string; canAssign: boolean; blobEnabled: boolean; filters: F }) {
   const router = useRouter(); const toast = useToast();
+  const { prefs, patch, openCustomize } = useUiPrefs();
+  const view = prefs.activities.view; const cols = prefs.activities.columns.filter((c) => c.on).map((c) => c.key);
   const [modal, setModal] = React.useState<null | "new" | T>(null);
   const [tab, setTab] = React.useState<"hoje" | "atrasadas" | "proximas" | "concluidas" | "canceladas">("hoje");
   const now = new Date();
@@ -40,7 +46,14 @@ export function MyTasks({ tasks, other, users, me, canAssign, blobEnabled, filte
     <div className="h-full overflow-y-auto space-y-4 pb-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="text-xl font-semibold tracking-tight flex items-center gap-2"><ListChecks className="text-gold" size={22} /> Minhas Tarefas</h1><p className="text-sm text-muted">Mensagens, áudios, documentos e atividades agendados no FORTE CHAT — também aparecem na Agenda.</p></div>
-        <button onClick={() => setModal("new")} className="btn-primary btn-sm"><Plus size={14} /> Nova tarefa</button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-xl border border-line bg-surface p-0.5">
+            <button onClick={() => patch({ activities: { ...prefs.activities, view: "cards" } })} className={cn("h-8 px-2.5 rounded-lg text-xs flex items-center gap-1.5", view === "cards" ? "bg-brand text-white" : "text-muted hover:text-fg")} title="Cards"><LayoutGrid size={14} /> Cards</button>
+            <button onClick={() => patch({ activities: { ...prefs.activities, view: "tabela" } })} className={cn("h-8 px-2.5 rounded-lg text-xs flex items-center gap-1.5", view === "tabela" ? "bg-brand text-white" : "text-muted hover:text-fg")} title="Tabela"><Table2 size={14} /> Tabela</button>
+          </div>
+          {view === "tabela" && <button onClick={() => openCustomize("atividades")} className="btn-ghost btn-sm" title="Escolher colunas"><SlidersHorizontal size={14} /> Colunas</button>}
+          <button onClick={() => setModal("new")} className="btn-primary btn-sm"><Plus size={14} /> Nova tarefa</button>
+        </div>
       </div>
 
       <div className="card p-3 grid grid-cols-2 md:grid-cols-6 gap-2">
@@ -58,7 +71,28 @@ export function MyTasks({ tasks, other, users, me, canAssign, blobEnabled, filte
         ))}
       </div>
 
-      {list.length === 0 ? <div className="card p-10 text-center text-sm text-muted">Nenhuma tarefa nesta lista.</div> : (
+      {list.length === 0 ? <div className="card p-10 text-center text-sm text-muted">Nenhuma tarefa nesta lista.</div> : view === "tabela" ? (
+        <div className="card overflow-hidden"><div className="overflow-x-auto"><table className="table">
+          <thead><tr>{cols.map((k) => <th key={k}>{ACTIVITY_COLUMNS[k]}</th>)}<th className="text-right">Ações</th></tr></thead>
+          <tbody>{list.map((x) => {
+            const st = TASK_STATUS[x.status]; const late = open(x) && new Date(x.runAt) < now;
+            const cell: Record<string, React.ReactNode> = {
+              tarefa: <span className="font-medium">{x.title}</span>,
+              tipo: <span className="text-muted">{typeLabel(x.type)}</span>,
+              contato: x.client ? <Link href={`/clientes/${x.client.id}`} className="hover:text-brand">{contact(x)}</Link> : contact(x),
+              data: <span className={cn("whitespace-nowrap tabular-nums", late && "text-red-500 font-medium")}>{fmtDateTime(x.runAt)}</span>,
+              responsavel: x.assignee?.name ?? "—",
+              status: <Badge tone={st?.tone ?? "gray"}>{st?.label ?? x.status}</Badge>,
+              recorrencia: x.recurrence === "NONE" ? "—" : x.recurrence.toLowerCase(),
+              conversa: x.conversationId ? <Link href={`/forte-chat?c=${x.conversationId}`} className="text-brand inline-flex items-center gap-1"><MessageCircle size={13} /> Abrir</Link> : "—",
+            };
+            return <tr key={x.id}>{cols.map((k) => <td key={k}>{cell[k]}</td>)}<td className="text-right whitespace-nowrap">
+              {open(x) && <button className="btn-ghost btn-sm" onClick={() => setModal(x)} title="Editar"><Pencil size={14} /></button>}
+              {open(x) && <button className="btn-ghost btn-sm text-emerald-600" title="Concluir" onClick={() => act(() => completeScheduledTask(x.id), "Tarefa concluída e registrada no histórico.")}><CheckCircle2 size={14} /></button>}
+            </td></tr>;
+          })}</tbody>
+        </table></div></div>
+      ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
           {list.map((x) => (
             <div key={x.id} className="space-y-1">

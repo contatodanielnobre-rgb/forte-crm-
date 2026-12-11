@@ -14,11 +14,12 @@ export function trainSystem(event: string, year: number) {
   ].join("\n\n");
 }
 
-export function planSystem(o: { event: string; day: string; manual: string; brandName: string; refs: number; logos: number }) {
+export function planSystem(o: { event: string; day: string; manual: string; brandName: string; refs: number; logos: number; identity?: number }) {
   return [
     `Você é o diretor de arte do estúdio de ${o.event} (${o.day}). Vai planejar UMA arte para a empresa "${o.brandName}".`,
     `# MANUAL DO TREINO DESTA DATA\n${o.manual.slice(0, 12000)}`,
     o.refs ? `Você recebe ${o.refs} referências do treino, numeradas. Escolha de 1 a 3 para a arte emular (estilo, nunca cópia).` : "Não há imagens de referência: siga o manual.",
+    o.identity ? `# IDENTIDADE VISUAL DO CLIENTE (obrigatória)\nVocê também recebe ${o.identity} artes marcadas "Identidade", que a empresa já usa e quer ver seguidas: mesma família de fontes, paleta, grade e acabamento. A data entra como TEMA (elementos, clima, texto), mas a forma é a da identidade dela; em "fonts" e "palette" use as dela. As referências do treino da data só dão ideias de execução.` : "",
     o.logos ? `Você também recebe ${o.logos} versão(ões) da logo da empresa. Decida como a logo aparece para combinar com a data e o fundo (se a logo escura não combina, use-a em branco ou dourado, mantendo exatamente a forma e as letras).` : "A empresa não enviou logo: escreva o nome dela com elegância.",
     "# TAREFA\nUse as cores da empresa quando combinarem; senão, as da data com um toque da marca. Escreva o texto que vai na arte (curto, sem inventar preços, datas, descontos ou promessas que a pessoa não informou). Escreva em INGLÊS uma direção de arte muito detalhada (180 a 300 palavras): composição, posição e tamanho de cada bloco, tipografia, elementos temáticos, fotografia ou ilustração, luz, fundo, onde entra a logo e em que cor.",
     'Responda SOMENTE JSON: {"slide_text":"texto exato em português, com quebras de linha","accent":"#RRGGBB","palette":[{"hex":"#RRGGBB","role":""}],"fonts":{"title":"","highlight":"","body":""},"refs":[1],"emulate":"","logo_note":"em inglês, como renderizar a logo","logo_index":1,"direction":""}',

@@ -2,8 +2,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Search, Plus, Archive, Star, Filter, ArrowLeft, Info, CalendarClock, History, ExternalLink, Tag, MoreVertical, UserPlus, Link2, CheckCircle2, Loader2, MessageCircle, AlertTriangle, X, Check, ArchiveRestore, UserCheck } from "lucide-react";
+import { Search, Plus, Archive, Star, Filter, ArrowLeft, Info, CalendarClock, History, ExternalLink, Tag, MoreVertical, UserPlus, Link2, CheckCircle2, Loader2, MessageCircle, AlertTriangle, X, Check, ArchiveRestore, UserCheck, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useUiPrefs } from "@/components/shell/ui-prefs-provider";
 import { fmtDay, fmtTime } from "@/lib/format";
 import { Avatar, Modal, Field } from "@/components/ui";
 import { useToast } from "@/components/toast";
@@ -20,6 +21,7 @@ const STATUS_OPTS = [{ k: "ABERTA", l: "Em atendimento" }, { k: "AGUARDANDO", l:
 
 export function ChatApp(p: Props) {
   const toast = useToast(); const push = toast.push; const sp = useSearchParams();
+  const cf = new Set(useUiPrefs().prefs.conv);
   const [filters, setFilters] = React.useState<Filters>({ q: "", label: "", assignee: "", unread: false, kind: "", view: "todas" });
   const [showFilters, setShowFilters] = React.useState(false);
   const [convs, setConvs] = React.useState<Conv[] | null>(null);
@@ -144,15 +146,17 @@ export function ChatApp(p: Props) {
           {convs?.map((c) => (
             <li key={c.id}>
               <button onClick={() => open(c.id)} className={cn("w-full text-left flex gap-3 px-3 py-2.5 border-b border-line/60 hover:bg-surface-2 transition", activeId === c.id && "bg-surface-2")}>
-                <Avatar name={c.name} size={46} className={cn(c.kind === "cliente" && "ring-2 ring-emerald-500/50", c.kind === "lead" && "ring-2 ring-gold/40")} />
+                <Avatar name={c.name} size={46} className={cn(cf.has("tipo") && c.kind === "cliente" && "ring-2 ring-emerald-500/50", cf.has("tipo") && c.kind === "lead" && "ring-2 ring-gold/40")} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2"><p className="font-medium truncate flex-1">{c.name}</p><span className={cn("text-[11px] shrink-0", c.unread ? "text-gold font-semibold" : "text-muted")}>{c.lastMessageAt ? listTime(c.lastMessageAt) : ""}</span></div>
-                  <div className="flex items-center gap-2"><p className="text-[13px] text-muted truncate flex-1">{c.lastMessageDirection === "OUT" && "Você: "}{c.lastMessagePreview ?? (c.company || c.phone)}</p>{c.favorite && <Star size={12} className="text-gold fill-gold shrink-0" />}{c.unread > 0 && <span className="min-w-5 h-5 px-1.5 rounded-full bg-gold text-black text-[11px] font-bold grid place-items-center shrink-0">{c.unread}</span>}</div>
+                  <div className="flex items-center gap-2"><p className="text-[13px] text-muted truncate flex-1">{c.lastMessageDirection === "OUT" && "Você: "}{c.lastMessagePreview ?? (c.company || c.phone)}</p>{cf.has("favorito") && c.favorite && <Star size={12} className="text-gold fill-gold shrink-0" />}{c.unread > 0 && <span className="min-w-5 h-5 px-1.5 rounded-full bg-gold text-black text-[11px] font-bold grid place-items-center shrink-0">{c.unread}</span>}</div>
                   <div className="flex items-center gap-1 mt-1 flex-wrap">
-                    <span className={cn("text-[10px] font-semibold uppercase tracking-wide", c.kind === "cliente" ? "text-emerald-600" : c.kind === "lead" ? "text-gold" : "text-muted")}>{c.kind === "novo" ? "Não cadastrado" : c.kind}</span>
-                    {c.status !== "ABERTA" && <span className="text-[10px] text-muted">· {STATUS_OPTS.find((s) => s.k === c.status)?.l}</span>}
-                    {c.labels.slice(0, 3).map((l) => <LabelDot key={l.id} l={l} />)}{c.labels.length > 3 && <span className="text-[10px] text-muted">+{c.labels.length - 3}</span>}
-                    <span className="ml-auto text-[10px] text-muted truncate max-w-[110px]">{c.assignee?.name ?? "Sem responsável"}</span>
+                    {cf.has("tipo") && <span className={cn("text-[10px] font-semibold uppercase tracking-wide", c.kind === "cliente" ? "text-emerald-600" : c.kind === "lead" ? "text-gold" : "text-muted")}>{c.kind === "novo" ? "Não cadastrado" : c.kind}</span>}
+                    {cf.has("empresa") && c.company && <span className="text-[10px] text-muted truncate max-w-[110px]">· {c.company}</span>}
+                    {cf.has("status") && c.status !== "ABERTA" && <span className="text-[10px] text-muted">· {STATUS_OPTS.find((s) => s.k === c.status)?.l}</span>}
+                    {cf.has("tempo") && c.lastMessageDirection === "IN" && c.lastMessageAt && <WaitTime at={c.lastMessageAt} />}
+                    {cf.has("etiquetas") && <>{c.labels.slice(0, 3).map((l) => <LabelDot key={l.id} l={l} />)}{c.labels.length > 3 && <span className="text-[10px] text-muted">+{c.labels.length - 3}</span>}</>}
+                    {cf.has("atendente") && <span className="ml-auto text-[10px] text-muted truncate max-w-[110px]">{c.assignee?.name ?? "Sem responsável"}</span>}
                   </div>
                 </div>
               </button>
@@ -320,4 +324,11 @@ function TemplatePicker({ onSend }: { onSend: (t: { name: string; language: stri
       <div className="flex justify-end"><button disabled={!tpl || busy || params.some((x) => !x.trim())} onClick={async () => { setBusy(true); await onSend({ name: tpl.name, language: tpl.language, params }); setBusy(false); }} className="btn-primary">{busy && <Loader2 size={15} className="animate-spin" />} Enviar modelo</button></div>
     </div>
   );
+}
+
+/** Há quanto tempo o contato espera resposta (última mensagem foi dele). */
+function WaitTime({ at }: { at: string | Date }) {
+  const min = Math.max(0, Math.round((Date.now() - new Date(at).getTime()) / 60000));
+  const txt = min < 60 ? `${min} min` : min < 60 * 24 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`;
+  return <span className={cn("text-[10px] flex items-center gap-0.5", min >= 60 ? "text-amber-600" : "text-muted")}><Clock size={10} /> {txt} sem resposta</span>;
 }

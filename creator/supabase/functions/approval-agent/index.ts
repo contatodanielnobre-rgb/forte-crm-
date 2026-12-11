@@ -2,6 +2,7 @@
 // carrossel, planeja, cria a nova arte, confere se ficou como pedido (e refaz uma vez se não ficou) e avisa o CRM.
 // Cada etapa é uma chamada própria (a função tem tempo limitado); o andamento fica em approval_revisions para a tela.
 // Só o CRM chama: a requisição precisa trazer o segredo guardado em settings.agent_secret.
+import { files } from "../_shared/files.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { artSystemBlock, chatJson, sanitizeArt, type Art, type ChatUsage } from "../_shared/art.ts";
 import { costFromUsage, openaiImage, parseAspect, type ImgRef } from "../_shared/openai-image.ts";
@@ -45,7 +46,7 @@ async function secretOf(admin: Db) {
 const same = (a: string, b: string) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
 
 async function file(admin: Db, bucket: "aprovacoes" | "studio", path: string): Promise<ImgRef> {
-  const { data, error } = await admin.storage.from(bucket).download(path);
+  const { data, error } = await files(admin, bucket).download(path);
   if (error || !data) throw new Error(`Arquivo não encontrado: ${path.split("/").pop()}`);
   const mime = /\.jpe?g$/i.test(path) ? "image/jpeg" : /\.webp$/i.test(path) ? "image/webp" : "image/png";
   return { name: path.split("/").pop() ?? "imagem.png", mime, bytes: new Uint8Array(await data.arrayBuffer()) };
@@ -53,7 +54,7 @@ async function file(admin: Db, bucket: "aprovacoes" | "studio", path: string): P
 
 /** a IA de visão busca a imagem direto no armazenamento: carregar e converter todos os slides aqui dentro derrubava a função no meio do planejamento */
 async function view(admin: Db, bucket: string, path: string, detail: "low" | "high" = "low") {
-  const { data, error } = await admin.storage.from(bucket).createSignedUrl(path, 900);
+  const { data, error } = await files(admin, bucket).createSignedUrl(path, 900);
   if (error || !data?.signedUrl) throw new Error(`A arte não existe mais (${path.split("/").pop()}).`);
   return { type: "image_url", image_url: { url: data.signedUrl, detail } };
 }
@@ -250,7 +251,7 @@ async function generate(admin: Db, rev: Row) {
   const out = await openaiImage({ key: ai.key, model: apiModel, prompt, aspect: String(aspect), quality, refs });
   const fit = await fitAspect(out.bytes, aw, ah);
   const path = `${rev.approval_id}/ia-${rev.id}-${attempt}.png`;
-  const up = await admin.storage.from("aprovacoes").upload(path, fit.bytes, { contentType: "image/png", upsert: true });
+  const up = await files(admin, "aprovacoes").upload(path, fit.bytes, { contentType: "image/png", upsert: true });
   if (up.error) throw new Error(`Não consegui guardar a arte: ${up.error.message}`);
   await step(admin, rev, "criar", "done", attempt > 1 ? "Nova tentativa pronta." : "Arte nova pronta.");
   await save(admin, rev, { status: "CONFERINDO", attempts: attempt, result_path: path, result_width: fit.size?.w ?? null, result_height: fit.size?.h ?? null, cost_usd: Number(rev.cost_usd) + (costFromUsage(out.usage) ?? 0), plan: { ...plan, image_prompt: prompt.slice(0, 8000), model: apiModel, quality }, failures: 0 });

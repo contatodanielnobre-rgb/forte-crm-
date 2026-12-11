@@ -105,8 +105,9 @@ export async function saveSalesCopSettings(patch: Partial<SalesCopSettings>) {
 export function integrationStatus() {
   return {
     openai: !!process.env.OPENAI_API_KEY,
-    whatsapp: !!(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID),
-    whatsappVerify: !!process.env.WHATSAPP_VERIFY_TOKEN,
+    whatsapp: !!(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) || !!(process.env.ZERNIO_API_KEY && process.env.ZERNIO_WHATSAPP_ACCOUNT_ID),
+    zernio: !!(process.env.ZERNIO_API_KEY && process.env.ZERNIO_WHATSAPP_ACCOUNT_ID),
+    whatsappVerify: !!process.env.WHATSAPP_VERIFY_TOKEN || !!process.env.ZERNIO_WEBHOOK_SECRET,
     cron: !!process.env.CRON_SECRET,
   };
 }

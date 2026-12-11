@@ -20,18 +20,22 @@ export const logoOnSlide = (p: LogoPlan | null | undefined, idx: number) => !!p 
 // ------------------------------------------------------------------------------------------------
 // Escolha das imagens que vão junto com cada slide
 // ------------------------------------------------------------------------------------------------
-export interface PoolAsset { id: string; kind: string; storage_path: string; thumb_path?: string | null; favorite?: boolean; tags?: string[] | null; label?: string | null; caption?: string | null; name?: string; created_at?: string }
-export interface PickedRef { asset: PoolAsset; role: "logo" | "cast" | "style" | "competitor" }
+export interface PoolAsset { id: string; kind: string; storage_path: string; thumb_path?: string | null; favorite?: boolean; tags?: string[] | null; label?: string | null; caption?: string | null; name?: string; created_at?: string; meta?: unknown }
+export interface PickedRef { asset: PoolAsset; role: "logo" | "cast" | "style" | "competitor" | "pattern" }
+/** artes que o cliente enviou como o padrão visual da empresa (passo "Identidade" do carrossel) */
+/** quantas artes da identidade do cliente vão junto de cada slide (o resto do limite fica com logo, personagens, cérebro e concorrentes) */
+export const IDENTITY_PER_SLIDE = 4;
+export const isPattern = (a: { kind: string; meta?: unknown }) => a.kind === "reference" && (a.meta as { pattern?: boolean } | null)?.pattern === true;
 
 /**
  * Ordem enviada ao gerador: logo → personagens/objetos → referências de estilo → posts de concorrentes.
  * (o slide 1 do carrossel, quando existe, entra na frente de tudo — isso é feito por quem chama)
  * `ids` = ref_asset_ids do slide: personagens/objetos escolhidos + (opcional) referências de estilo escolhidas à mão.
  */
-export function selectImageRefs(o: { pool: PoolAsset[]; ids: string[]; style: string | null; perSlide: number; logo: LogoPlan | null | undefined; idx: number; competitor: CompetitorPlan | null | undefined; mainLogoId?: string | null }): PickedRef[] {
+export function selectImageRefs(o: { pool: PoolAsset[]; ids: string[]; style: string | null; perSlide: number; logo: LogoPlan | null | undefined; idx: number; competitor: CompetitorPlan | null | undefined; mainLogoId?: string | null; pattern?: boolean }): PickedRef[] {
   const out: PickedRef[] = [];
   const byFav = (a: PoolAsset, b: PoolAsset) => Number(b.favorite) - Number(a.favorite) || String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
-  const explicitStyle = o.ids.length > 0 && o.pool.some((a) => a.kind === "reference" && o.ids.includes(a.id));
+  const explicitStyle = o.ids.length > 0 && o.pool.some((a) => a.kind === "reference" && !isPattern(a) && o.ids.includes(a.id));
 
   // logo
   const logos = o.pool.filter((a) => a.kind === "logo").sort((a, b) => Number(b.id === o.mainLogoId) - Number(a.id === o.mainLogoId) || byFav(a, b)); // a logo principal da empresa vem primeiro
@@ -42,8 +46,14 @@ export function selectImageRefs(o: { pool: PoolAsset[]; ids: string[]; style: st
   }
   // personagens e objetos escolhidos para este slide
   for (const id of o.ids) { const a = o.pool.find((x) => x.id === id && isCast(x.kind)); if (a && out.length < 8) out.push({ asset: a, role: "cast" }); }
+  // identidade visual da empresa: até 4 artes por slide, girando para que todas apareçam ao longo do carrossel
+  const mine = o.pool.filter(isPattern).sort((x, y) => Number(y.favorite) - Number(x.favorite) || String(x.created_at ?? "").localeCompare(String(y.created_at ?? "")));
+  if (o.pattern && mine.length) {
+    const n = Math.min(IDENTITY_PER_SLIDE, mine.length);
+    for (let k = 0; k < n; k++) out.push({ asset: mine[(Math.max(0, o.idx - 1) * n + k) % mine.length], role: "pattern" });
+  }
   // referências de estilo: as escolhidas à mão, senão as do estilo do post e as favoritas
-  const styles = o.pool.filter((a) => a.kind === "reference");
+  const styles = o.pool.filter((a) => a.kind === "reference" && !isPattern(a));
   const rank = (a: PoolAsset) => (o.style && (a.tags ?? []).includes(o.style) ? 0 : 1);
   const chosen = explicitStyle ? styles.filter((a) => o.ids.includes(a.id)).slice(0, 8) : [...styles].sort((x, y) => rank(x) - rank(y) || byFav(x, y)).slice(0, o.perSlide);
   chosen.forEach((a) => out.push({ asset: a, role: "style" }));
@@ -55,19 +65,24 @@ export function selectImageRefs(o: { pool: PoolAsset[]; ids: string[]; style: st
 // ------------------------------------------------------------------------------------------------
 // Blocos de prompt
 // ------------------------------------------------------------------------------------------------
-export interface Attachment { role: "prev" | "logo" | "cast" | "style" | "competitor"; label?: string | null; kind?: string; description?: string | null }
+export interface Attachment { role: "prev" | "logo" | "cast" | "style" | "competitor" | "pattern"; label?: string | null; kind?: string; description?: string | null }
 
 export function attachmentsBlock(list: Attachment[]): string {
   if (!list.length) return "";
+  const identity = list.some((x) => x.role === "pattern");
   const lines: string[] = [];
   let i = 0;
   while (i < list.length) {
     const a = list[i]; const n = i + 1;
-    if (a.role === "style" || a.role === "competitor") {
+    if (a.role === "style" || a.role === "competitor" || a.role === "pattern") {
       let j = i; while (j + 1 < list.length && list[j + 1].role === a.role) j++;
       const rng = j > i ? `Imagens ${n}–${j + 1}` : `Imagem ${n}`;
-      lines.push(a.role === "style"
-        ? `- ${rng} — REFERÊNCIAS DE ESTILO da própria marca: siga linguagem visual, composição, tipografia e acabamento delas, sem copiar o conteúdo literal.`
+      lines.push(a.role === "pattern"
+        ? `- ${rng} — PADRÃO VISUAL OFICIAL DA EMPRESA (artes que o cliente já usa): é o layout que ele EXIGE. Reproduza com fidelidade a fonte e o peso das letras, a paleta de cores, a estrutura do layout, as molduras, os elementos gráficos e o acabamento. Troque APENAS o texto, as fotos, os personagens e os produtos pelos deste slide; nunca copie o texto delas e nunca invente outro estilo.`
+        : a.role === "style"
+        ? (identity
+          ? `- ${rng} — REFERÊNCIAS DO CÉREBRO (treino da plataforma): servem só para o NÍVEL de execução, a qualidade do acabamento e ideias de composição. Elas NÃO mandam no layout, nas fontes nem nas cores: quem manda é a identidade visual do cliente acima.`
+          : `- ${rng} — REFERÊNCIAS DE ESTILO da própria marca: siga linguagem visual, composição, tipografia e acabamento delas, sem copiar o conteúdo literal.`)
         : `- ${rng} — POSTS DE CONCORRENTES, só como referência de estrutura e composição (veja a regra de semelhança abaixo). NUNCA reproduza o texto, a logo, o nome ou a identidade deles.`);
       i = j + 1; continue;
     }
@@ -78,6 +93,20 @@ export function attachmentsBlock(list: Attachment[]): string {
     i++;
   }
   return `# IMAGENS ANEXADAS (na ordem em que foram enviadas)\n${lines.join("\n")}`;
+}
+
+/** Regra forte para quando o cliente mandou a identidade visual dele: o gerador copia o layout e muda só o conteúdo */
+export function identityBlock(list: Attachment[]): string {
+  const idx = list.map((a, i) => (a.role === "pattern" ? i + 1 : 0)).filter(Boolean);
+  if (!idx.length) return "";
+  const where = idx.length > 1 ? `imagens ${idx[0]} a ${idx[idx.length - 1]}` : `imagem ${idx[0]}`;
+  return `# IDENTIDADE VISUAL DO CLIENTE (OBRIGATÓRIA — as ${where})
+O cliente já tem um jeito próprio de fazer as artes e exige que ele seja seguido. Estas imagens são a identidade dele, não uma sugestão:
+- Use o MESMO sistema: a mesma fonte (família, peso, caixa alta/baixa, tamanho relativo), a mesma paleta e tom de destaque, a mesma grade, margens, molduras, formas, ícones, selos e tratamento de foto.
+- Escolha, entre estas artes, o modelo de layout que melhor serve a ESTE slide e reproduza essa estrutura.
+- Troque APENAS o conteúdo: o texto (escreva exatamente o texto deste slide), as fotos, os personagens e os produtos.
+- Nunca copie o texto, o nome, o telefone, o preço nem a foto literal das artes de exemplo, e nunca invente outro estilo no lugar.
+- As referências do cérebro e a direção de arte abaixo ajudam na execução e no raciocínio do conteúdo, mas em caso de conflito a identidade do cliente vence.`;
 }
 
 export function castSlideBlock(att: Attachment[]): string {

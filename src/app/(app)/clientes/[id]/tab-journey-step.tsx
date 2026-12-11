@@ -16,7 +16,7 @@ export function TabJourneyStep({ b, stepKey }: { b: ClientBundle; stepKey: Journ
   const canEdit = can(user.role, "journey.manage");
   const d = (s?.data ?? {}) as Record<string, string>;
   const late = s ? isStepLate(s) : false;
-  const docs = c.documents.filter((x) => (stepKey === "CONTRATO" && x.category === "contrato") || (stepKey === "FORMULARIO" && x.category === "formulario"));
+  const docs = c.documents.filter((x) => (stepKey === "CONTRATO" && x.category === "contrato") || (stepKey === "FORMULARIO" && x.category === "formulario") || (stepKey === "BRIEFING" && x.category === "briefing"));
 
   const specific = {
     GRUPO_CRIADO: <>
@@ -33,6 +33,25 @@ export function TabJourneyStep({ b, stepKey }: { b: ClientBundle; stepKey: Journ
       <Field label="Preenchido em"><input name="filledAt" type="date" className="input" defaultValue={d.filledAt ? toInputDate(d.filledAt) : ""} /></Field>
       <Field label="Link do formulário"><input name="link" className="input" defaultValue={d.link ?? ""} placeholder="https://forms..." /></Field>
       <Field label="Anexar respostas / documentos" className="sm:col-span-3"><input type="file" name="file" className="text-xs" /></Field>
+    </>,
+    BOAS_VINDAS: <>
+      <Field label="Enviada em"><input name="sentAt" type="date" className="input" defaultValue={d.sentAt ? toInputDate(d.sentAt) : ""} /></Field>
+      <Field label="Enviada por" className="sm:col-span-2"><input name="sentBy" className="input" defaultValue={d.sentBy ?? ""} placeholder="Quem enviou a mensagem no grupo" /></Field>
+      <Field label="Mensagem enviada" className="sm:col-span-3"><textarea name="message" className="input" rows={4} defaultValue={d.message ?? `Seja muito bem-vindo(a) à Forte Company, ${c.name.trim()}! 🚀\n\nEste é o nosso grupo oficial. Aqui você fala direto com a equipe que vai cuidar do seu projeto.\n\nPróximos passos:\n1. Preencher o formulário estratégico\n2. Briefing do seu negócio\n3. Reunião de onboarding\n\nVamos juntos!`} /></Field>
+    </>,
+    BRIEFING: <>
+      <Field label="Briefing realizado em"><input name="doneAt" type="date" className="input" defaultValue={d.doneAt ? toInputDate(d.doneAt) : ""} /></Field>
+      <Field label="Link do briefing / gravação" className="sm:col-span-2"><input name="link" className="input" defaultValue={d.link ?? ""} placeholder="https://..." /></Field>
+      <Field label="Público-alvo e persona" className="sm:col-span-3"><textarea name="audience" className="input" rows={2} defaultValue={d.audience ?? ""} /></Field>
+      <Field label="Oferta, ticket e diferenciais" className="sm:col-span-3"><textarea name="offer" className="input" rows={2} defaultValue={d.offer ?? ""} /></Field>
+      <Field label="Concorrentes e referências" className="sm:col-span-3"><textarea name="competitors" className="input" rows={2} defaultValue={d.competitors ?? ""} /></Field>
+      <Field label="Anexar briefing" className="sm:col-span-3"><input type="file" name="file" className="text-xs" /></Field>
+    </>,
+    IMPLEMENTACAO: <>
+      <Field label="Início"><input name="startedAt" type="date" className="input" defaultValue={d.startedAt ? toInputDate(d.startedAt) : ""} /></Field>
+      <Field label="Entrega (no ar)"><input name="liveAt" type="date" className="input" defaultValue={d.liveAt ? toInputDate(d.liveAt) : ""} /></Field>
+      <Field label="Acessos recebidos"><select name="access" className="input" defaultValue={d.access ?? ""}><option value="">—</option><option value="sim">Sim, todos</option><option value="parcial">Parcial</option><option value="nao">Ainda não</option></select></Field>
+      <Field label="Checklist da implementação" className="sm:col-span-3"><textarea name="checklist" className="input" rows={4} defaultValue={d.checklist ?? "☐ Acessos (Meta Business, Google, Instagram)\n☐ Pixel / API de conversões\n☐ Campanhas configuradas\n☐ Criativos aprovados\n☐ CRM / atendimento configurado"} /></Field>
     </>,
     ONBOARDING: <>
       <Field label="Reunião de alinhamento realizada em"><input name="meetingAt" type="date" className="input" defaultValue={d.meetingAt ? toInputDate(d.meetingAt) : ""} /></Field>

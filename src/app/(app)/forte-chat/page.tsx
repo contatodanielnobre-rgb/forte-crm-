@@ -4,7 +4,7 @@ import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { can } from "@/lib/permissions";
 import { ensureChatDefaults } from "@/lib/chat/core";
-import { cloudConfigured } from "@/lib/chat/cloud-api";
+import { whatsappReadyAny } from "@/lib/chat/provider";
 import { ChatApp } from "@/components/chat/chat-app";
 
 export const metadata = { title: "FORTE CHAT" };
@@ -19,7 +19,7 @@ export default async function ForteChatPage() {
   ]);
   return (
     <Suspense>
-      <ChatApp me={{ id: user.id, name: user.name, role: user.role }} users={users} labels={labels} configured={cloudConfigured()} blobEnabled={!!process.env.BLOB_READ_WRITE_TOKEN}
+      <ChatApp me={{ id: user.id, name: user.name, role: user.role }} users={users} labels={labels} configured={whatsappReadyAny()} blobEnabled={!!process.env.BLOB_READ_WRITE_TOKEN}
         canViewAll={can(user.role, "chat.viewAll")} canManageLabels={can(user.role, "chat.manage")} canCreateLead={can(user.role, "pipeline.manage")} />
     </Suspense>
   );

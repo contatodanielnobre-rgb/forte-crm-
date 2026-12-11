@@ -33,7 +33,7 @@ export const DEFAULT_FINANCE_CATEGORIES = ["Consultoria", "Gestão de tráfego",
 export const DEFAULT_SETTINGS: Record<string, unknown> = {
   company: { name: "Forte Company", tagline: "Marketing e Vendas", cnpj: "", phone: "", email: "", address: "" },
   goals: { monthly: 100000 },
-  journey: { stepDays: { GRUPO_CRIADO: 1, CONTRATO: 3, FORMULARIO: 7, ONBOARDING: 10 }, weeklyMeetingDay: 2, reportDay: 5 },
+  journey: { stepDays: { GRUPO_CRIADO: 1, BOAS_VINDAS: 1, FORMULARIO: 3, BRIEFING: 5, ONBOARDING: 7, IMPLEMENTACAO: 14 }, weeklyMeetingDay: 2, reportDay: 5 },
 };
 
 let bootstrapped = false;
