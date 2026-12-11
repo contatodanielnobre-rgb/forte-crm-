@@ -3,7 +3,7 @@
 // Sem imports e sem recursos exclusivos do Deno, para rodar em qualquer lugar.
 
 import { NAV_RULE, STYLE_VISION_SYSTEM, sanitizeSlides, stripSwipe, styleBlock, styleImageBrief, styleVisionPrompt, styleVisualsBlock, type VisualStyle } from "./styles.ts";
-import { attachmentsBlock, castSlideBlock, competitorBlock, ideateElementsBlock, logoBlock, type Attachment, type CastItem, type CompetitorPlan, type LogoPlan } from "./elements.ts";
+import { attachmentsBlock, castSlideBlock, competitorBlock, identityBlock, ideateElementsBlock, logoBlock, type Attachment, type CastItem, type CompetitorPlan, type LogoPlan } from "./elements.ts";
 export { NAV_RULE, STYLE_VISION_SYSTEM, sanitizeSlides, stripSwipe, styleBlock, styleImageBrief, styleVisionPrompt };
 export type { Attachment, CastItem, CompetitorPlan, LogoPlan };
 export type { VisualStyle };
@@ -180,6 +180,7 @@ export function buildPrompt(o: {
     o.notes ? `Direção visual deste slide: ${o.notes}` : "",
     o.notes && /tipografia:/i.test(o.notes) ? "TIPOGRAFIA: reproduza o estilo exato das famílias de fonte nomeadas acima, nos papéis indicados (título, destaque, corpo). Mantenha o mesmo sistema tipográfico dos outros slides do carrossel; varie só o destaque." : "",
     o.attach ? attachmentsBlock(o.attach) : "",
+    o.attach ? identityBlock(o.attach) : "",
     o.attach ? castSlideBlock(o.attach) : "",
     o.attach ? logoBlock(o.logo, o.idx, o.attach.some((a) => a.role === "logo"), o.attach.findIndex((a) => a.role === "logo") + 1 || undefined) : "",
     o.attach ? competitorBlock(o.competitor, o.attach.some((a) => a.role === "competitor")) : "",

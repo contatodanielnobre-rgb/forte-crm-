@@ -82,8 +82,10 @@ export const AD_PHOTO_ROLES: { id: string; label: string }[] = [
   { id: "person", label: "Pessoa / equipe" },
   { id: "place", label: "Minha loja ou ambiente" },
   { id: "partner", label: "Logo de marca parceira" },
+  { id: "identity", label: "Minha identidade visual (seguir igual)" },
   { id: "style", label: "Estilo que eu gosto" },
   { id: "competitor", label: "Anúncio de concorrente" },
+  { id: "avoid", label: "Evitar (não quero algo assim)" },
   { id: "other", label: "Outro" },
 ];
 

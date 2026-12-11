@@ -71,7 +71,11 @@ function fromB64(s: string) {
 }
 
 /** Gera (ou edita) uma imagem. Devolve o PNG e o "usage" (tokens) para calcular o custo real. */
+/** A OpenAI só aceita PNG, JPG e WEBP: um SVG (ou GIF) no meio das referências derrubava a criação inteira com erro 400. */
+export const sendable = (r: ImgRef) => /^image\/(png|jpe?g|webp)$/i.test(r.mime);
+
 export async function openaiImage(i: OpenAIImageInput): Promise<{ bytes: Uint8Array; usage: OpenAIUsage | null; size: string }> {
+  i = { ...i, refs: i.refs.filter(sendable), ...(i.mask && !sendable(i.mask) ? { mask: undefined } : {}) };
   const ultra = i.quality === "4k";
   if (ultra && !isFlexible(i.model)) throw new Error("Este modelo não gera em 4K.");
   let size = ultra ? ultraSize(i.aspect) : isFlexible(i.model) ? customSize(i.aspect, i.small ? 832 : 1024) : legacySize(i.aspect);
