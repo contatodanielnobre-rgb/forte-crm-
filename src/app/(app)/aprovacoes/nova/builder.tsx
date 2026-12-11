@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CheckCheck, FolderUp, ImagePlus, Loader2, Send, Trash2, Wand2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CheckCheck, FolderUp, ImagePlus, Loader2, PenTool, Send, Trash2, Wand2, X } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { fmtDate } from "@/lib/format";
 import { CAPTION_MAX, MAX_CAROUSELS, MAX_SLIDES } from "@/lib/approvals/shared";
@@ -11,20 +11,21 @@ import { cn } from "@/lib/utils";
 import { createApproval } from "../api";
 import { ACCEPT, ACCEPT_HINT, accepted, isVideo, uploadAll } from "../upload";
 import { Media } from "@/components/approval-media";
+import { PaperPicker, type PaperFile } from "./paper-picker";
 
 interface Client { id: string; name: string; contact: string; phone: string }
-interface Pick { key: string; url: string; imageId?: string; file?: File; order: number; kind: "IMAGEM" | "VIDEO" }
+interface Pick { key: string; url: string; imageId?: string; file?: File; uploaded?: { path: string; width: number; height: number }; order: number; kind: "IMAGEM" | "VIDEO" }
 interface Group { key: string; title: string; caption: string; slides: Pick[] }
 
 const fromStudio = (c: StudioCarousel): Group => ({ key: c.id, title: c.title, caption: c.caption, slides: c.slides.map((s) => ({ key: s.imageId, url: s.url, imageId: s.imageId, order: s.index, kind: "IMAGEM" as const })) });
 const natural = (a: string, b: string) => a.localeCompare(b, "pt-BR", { numeric: true, sensitivity: "base" });
 
-export function Builder({ clients, carousels, preselect, client, canCreator }: { clients: Client[]; carousels: StudioCarousel[]; preselect: string | null; client: string | null; canCreator: boolean }) {
+export function Builder({ clients, carousels, preselect, client, canCreator, paper }: { clients: Client[]; carousels: StudioCarousel[]; preselect: string | null; client: string | null; canCreator: boolean; paper: { connected: boolean; canSettings: boolean } }) {
   const router = useRouter();
   const { push } = useToast();
   const wanted = carousels.find((c) => c.id === preselect);
   const [groups, setGroups] = React.useState<Group[]>(() => (wanted ? [fromStudio(wanted)] : []));
-  const [tab, setTab] = React.useState<"criador" | "computador">(carousels.length ? "criador" : "computador");
+  const [tab, setTab] = React.useState<"criador" | "computador" | "paper">(carousels.length ? "criador" : "computador");
   const start = clients.find((c) => c.id === client);
   const [clientId, setClientId] = React.useState(start?.id ?? "");
   const [clientName, setClientName] = React.useState(start?.name ?? "");
@@ -82,6 +83,9 @@ export function Builder({ clients, carousels, preselect, client, canCreator }: {
     setGroups((g) => [...g, ...made, ...videos]);
   };
 
+  /** artes importadas do Paper (já estão no armazenamento) viram um carrossel novo */
+  const addPaper = (files: PaperFile[], name: string) => setGroups((g) => [...g, { key: crypto.randomUUID(), title: name, caption: "", slides: files.map((f, i) => ({ key: crypto.randomUUID(), url: f.url, uploaded: { path: f.path, width: f.width, height: f.height }, order: i, kind: "IMAGEM" as const })) }]);
+
   const edit = (key: string, over: Partial<Group>) => setGroups((list) => list.map((g) => (g.key === key ? { ...g, ...over } : g)));
   const move = (i: number, d: number) => setGroups((list) => { const j = i + d; if (j < 0 || j >= list.length) return list; const a = [...list]; [a[i], a[j]] = [a[j], a[i]]; return a; });
   const shift = (key: string, i: number, d: number) => setGroups((list) => list.map((g) => { if (g.key !== key) return g; const j = i + d; if (j < 0 || j >= g.slides.length) return g; const a = [...g.slides]; [a[i], a[j]] = [a[j], a[i]]; return { ...g, slides: a }; }));
@@ -99,7 +103,7 @@ export function Builder({ clients, carousels, preselect, client, canCreator }: {
       setSending("Gerando o link…");
       const r = await createApproval({
         clientId: clientId || null, clientName, clientPhone: phone || null, title, message: message || null, days,
-        carousels: groups.map((g) => ({ title: g.title || null, caption: g.caption || null, slides: g.slides.map((s) => (s.imageId ? { from: "criador" as const, imageId: s.imageId } : { from: "envio" as const, ...bySlide.get(s.key)! })) })),
+        carousels: groups.map((g) => ({ title: g.title || null, caption: g.caption || null, slides: g.slides.map((s) => (s.imageId ? { from: "criador" as const, imageId: s.imageId } : { from: "envio" as const, ...(s.uploaded ?? bySlide.get(s.key)!) })) })),
       });
       if (!r.ok) throw new Error(r.error);
       router.push(`/aprovacoes/${r.id}?novo=1`);
@@ -113,13 +117,15 @@ export function Builder({ clients, carousels, preselect, client, canCreator }: {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">1. Escolha as artes ou vídeos</h2>
             <div className="flex rounded-xl bg-surface-2 p-1 text-sm">
-              {([["criador", "Do Criador", Wand2], ["computador", "Do computador", ImagePlus]] as const).map(([k, label, Icon]) => (
+              {([["criador", "Do Criador", Wand2], ["paper", "Do Paper", PenTool], ["computador", "Do computador", ImagePlus]] as const).map(([k, label, Icon]) => (
                 <button key={k} type="button" onClick={() => setTab(k)} className={cn("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition", tab === k ? "bg-surface font-medium shadow-sm" : "text-muted")} data-testid={`source-${k}`}><Icon size={14} />{label}</button>
               ))}
             </div>
           </div>
 
-          {tab === "computador" ? (
+          {tab === "paper" ? (
+            <PaperPicker connected={paper.connected} canSettings={paper.canSettings} onImport={addPaper} />
+          ) : tab === "computador" ? (
             <div className={cn("mt-4 rounded-2xl border-2 border-dashed p-8 text-center transition", over ? "border-brand bg-brand/5" : "border-line")}
               onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); addFiles([...e.dataTransfer.files]); }}>
               <ImagePlus className="mx-auto text-brand" size={30} />
