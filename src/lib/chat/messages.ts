@@ -1,7 +1,9 @@
 import "server-only";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, t } from "@/db";
-import { cloudConfigured, cloudSend, cloudUploadMedia, WhatsAppApiError, WhatsAppNotConfigured, waKindFor, WA_LIMITS, type SendPayload } from "./cloud-api";
+import { cloudSend, cloudUploadMedia, WhatsAppApiError, WhatsAppNotConfigured, waKindFor, WA_LIMITS, type SendPayload } from "./cloud-api";
+import { whatsappProvider, signedMediaUrl } from "./provider";
+import { zernioSend, ZernioApiError, type ZernioSend } from "./zernio";
 import { readChatFile, storeChatFile } from "./storage";
 import { getChatSettings, logInteraction, previewFor, windowOpen } from "./core";
 
@@ -31,9 +33,10 @@ export function validateForWhatsApp(mime: string, size: number) {
   return kind;
 }
 
-/** Envia de verdade pela Cloud API. Só marca ENVIADA quando a Meta devolve o wamid. */
+/** Envia de verdade (Zernio ou Cloud API da Meta). Só marca ENVIADA quando o provedor devolve o id da mensagem. */
 export async function sendChatMessage(i: SendInput) {
-  if (!cloudConfigured()) throw new WhatsAppNotConfigured();
+  const provider = whatsappProvider();
+  if (!provider) throw new WhatsAppNotConfigured();
   if (!i.template && !windowOpen(i.conv.lastInboundAt)) throw new WindowClosedError();
   if (!i.template && !i.mediaId && !i.text?.trim()) throw new Error("Mensagem vazia.");
 
@@ -57,14 +60,26 @@ export async function sendChatMessage(i: SendInput) {
   }).returning();
 
   try {
-    let payload: SendPayload;
-    if (i.template) payload = { kind: "template", ...i.template };
-    else if (media && kind) {
-      const data = await readChatFile(media);
-      const waMediaId = await cloudUploadMedia(data, media.mimeType.split(";")[0], media.fileName);
-      payload = { kind, waMediaId, caption: body, filename: media.fileName };
-    } else payload = { kind: "text", text: body! };
-    const res = await cloudSend(i.conv.waId, payload, reply?.waMessageId);
+    let res: { waMessageId: string; request: unknown };
+    if (provider === "zernio") {
+      let zp: ZernioSend;
+      if (i.template) zp = { kind: "template", ...i.template };
+      else if (media && kind) zp = { kind, url: signedMediaUrl(media.id), caption: body, filename: media.fileName, voice: kind === "audio" && media.mimeType.startsWith("audio/ogg") };
+      else zp = { kind: "text", text: body! };
+      // replyTo só funciona com o id da Meta (wamid), que é o que guardamos nas mensagens recebidas
+      const replyTo = reply?.waMessageId?.startsWith("wamid.") ? reply.waMessageId : null;
+      const z = await zernioSend(i.conv.waId, zp, { idempotencyKey: `chat-${row.id}`, replyTo });
+      res = { waMessageId: z.messageId, request: { provider: "zernio", ...z.request } };
+    } else {
+      let payload: SendPayload;
+      if (i.template) payload = { kind: "template", ...i.template };
+      else if (media && kind) {
+        const data = await readChatFile(media);
+        const waMediaId = await cloudUploadMedia(data, media.mimeType.split(";")[0], media.fileName);
+        payload = { kind, waMediaId, caption: body, filename: media.fileName };
+      } else payload = { kind: "text", text: body! };
+      res = await cloudSend(i.conv.waId, payload, reply?.waMessageId);
+    }
     const [sent] = await db.update(t.chatMessages).set({ status: "ENVIADA", waMessageId: res.waMessageId, sentAt: new Date(), payload: res.request as never }).where(eq(t.chatMessages.id, row.id)).returning();
     await db.update(t.chatConversations).set({ lastMessageAt: sent.createdAt, lastMessagePreview: previewFor(type, body), lastMessageDirection: "OUT", status: i.conv.status === "RESOLVIDA" ? "ABERTA" : i.conv.status }).where(eq(t.chatConversations.id, i.conv.id));
     await historyForOutbound(i.conv, i.actorId, type, body, media?.fileName);
@@ -73,6 +88,7 @@ export async function sendChatMessage(i: SendInput) {
     const msg = (e as Error).message;
     await db.update(t.chatMessages).set({ status: "FALHA", error: msg }).where(eq(t.chatMessages.id, row.id));
     if (e instanceof WhatsAppApiError && e.code === 131047) throw new WindowClosedError();
+    if (e instanceof ZernioApiError && e.zernioCode === "recipient_must_message_first") throw new WindowClosedError();
     throw e;
   }
 }
