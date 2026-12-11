@@ -8,6 +8,12 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 
 async function main() {
+  // Deploys de preview (PRs) usam o mesmo banco de produção: não migrar lá, senão um PR em teste altera o banco real.
+  // Para forçar num preview com banco próprio: MIGRATE_ON_PREVIEW=1.
+  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production" && process.env.MIGRATE_ON_PREVIEW !== "1") {
+    console.log(`Migrações puladas (VERCEL_ENV=${process.env.VERCEL_ENV}). Só o deploy de produção migra o banco.`);
+    return;
+  }
   const sql = postgres(process.env.DATABASE_URL!, { max: 1, prepare: false, onnotice: () => {} });
   const db = drizzle(sql);
   await migrate(db, { migrationsFolder: "./drizzle" });
@@ -23,6 +29,10 @@ async function main() {
       console.log("Migração extra aplicada:", f);
     }
   }
+  // FORTE OS: grava/atualiza departamentos e agentes do catálogo (idempotente; não sobrescreve status definidos pelo CEO)
+  const { syncOsCatalog } = await import("../src/lib/os/service");
+  const osDb = drizzle(sql, { schema: await import("../src/db/schema") });
+  console.log("Catálogo Forte OS:", await syncOsCatalog(osDb as never));
   console.log("Migrações aplicadas com sucesso.");
   await sql.end();
 }
