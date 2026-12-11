@@ -28,7 +28,12 @@ export async function handleWebhookEvent(req: NextRequest) {
   }
   let body: unknown;
   try { body = JSON.parse(raw); } catch { return NextResponse.json({ ok: false }, { status: 400 }); }
+  const r = await processWhatsAppBody(body);
+  return NextResponse.json({ ok: true, ...r, signatureChecked: sig.enforced });
+}
 
+/** Processa um payload no formato do webhook da Meta (também usado pelo webhook do Zernio, após conversão). */
+export async function processWhatsAppBody(body: unknown) {
   // FORTE CHAT
   let chat = { messages: 0, statuses: 0, skippedTeam: 0 };
   try { chat = await ingestChatWebhook(body); }
@@ -44,5 +49,5 @@ export async function handleWebhookEvent(req: NextRequest) {
     const res = await askSalesCop({ question: m.text, actor: { id: m.user.id, name: m.user.name, role: m.user.role }, channel: "whatsapp" });
     await sendWhatsAppText({ phone: m.waId, userId: m.user.id, text: res.answer, actorId: m.user.id, kind: "reply" });
   }
-  return NextResponse.json({ ok: true, received: incoming.length, chat, signatureChecked: sig.enforced });
+  return { received: incoming.length, chat };
 }

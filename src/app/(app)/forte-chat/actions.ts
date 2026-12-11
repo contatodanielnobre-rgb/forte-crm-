@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/chat/settings-store";
 import { assertConversationAccess, findConversationByPhone, getChatSettings, logInteraction, toWaId, upsertConversation, type ChatSettings } from "@/lib/chat/core";
 import { cloudConfigured, cloudMarkRead } from "@/lib/chat/cloud-api";
+import { zernioConfigured } from "@/lib/chat/zernio";
 import { cancelChatTask, completeChatTask, createChatTask, isSendType, sendTaskNow, TASK_TYPES, updateChatTask, validateTaskInput, type ChatTaskType } from "@/lib/chat/tasks";
 import { canUseMedia } from "@/lib/chat/media-access";
 import { moveLead } from "../pipeline/actions";
@@ -28,7 +29,7 @@ export async function markConversationRead(conversationId: string) {
   const conv = await assertConversationAccess(user, conversationId);
   if (conv.unreadCount === 0) return;
   await db.update(t.chatConversations).set({ unreadCount: 0 }).where(eq(t.chatConversations.id, conversationId));
-  if (cloudConfigured()) {
+  if (cloudConfigured() && !zernioConfigured()) {
     const [last] = await db.select({ wa: t.chatMessages.waMessageId }).from(t.chatMessages).where(and(eq(t.chatMessages.conversationId, conversationId), eq(t.chatMessages.direction, "IN"))).orderBy(desc(t.chatMessages.createdAt)).limit(1);
     if (last?.wa) await cloudMarkRead(last.wa).catch(() => {}); // confirmação de leitura no WhatsApp do contato
   }
