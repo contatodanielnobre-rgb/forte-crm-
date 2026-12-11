@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { asc } from "drizzle-orm";
-import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, ArrowUp, ArrowDown, Pencil, Plus, Inbox, RefreshCw } from "lucide-react";
+import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, ArrowUp, ArrowDown, Pencil, Plus, BadgeDollarSign, Inbox, RefreshCw } from "lucide-react";
 import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { PageHeader, Field, SubmitButton, Badge, Avatar } from "@/components/ui";
@@ -11,13 +11,15 @@ import { demoStats } from "@/lib/demo";
 import { ROLE_LABEL } from "@/lib/permissions";
 import { JOURNEY_STEPS, DEFAULT_STEP_DAYS } from "@/lib/services/journey";
 import { cn } from "@/lib/utils";
+import { getBillingSettings } from "@/lib/services/billing";
+import { cloudConfigured } from "@/lib/chat/cloud-api";
 import { getIntakeSettings } from "@/lib/services/lead-intake";
 import { CopyField } from "./lead-intake";
-import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, changeMyPassword, saveBank, rotateIntakeKey, saveIntakeDistribution } from "./actions";
+import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, changeMyPassword, saveBank, saveBilling, rotateIntakeKey, saveIntakeDistribution } from "./actions";
 
 export const metadata = { title: "Configurações" };
 export const dynamic = "force-dynamic";
-const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["entrada", "Entrada de leads", Inbox], ["demo", "Dados de demonstração", Database]] as const;
+const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["entrada", "Entrada de leads", Inbox], ["cobranca", "Cobrança automática", BadgeDollarSign], ["demo", "Dados de demonstração", Database]] as const;
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ s?: string }> }) {
   await requirePage("settings.manage");
@@ -55,6 +57,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <nav className="card p-2 h-fit">{SECTIONS.map(([k, l, I]) => <Link key={k} href={`?s=${k}`} className={cn("flex items-center gap-2 px-3 py-2 rounded-xl text-sm", s === k ? "bg-brand/10 text-brand font-medium" : "text-muted hover:text-fg hover:bg-surface-2")}><I size={16} />{l}</Link>)}</nav>
         <div className="space-y-5">
           {s === "entrada" && <LeadIntakeSection />}
+          {s === "cobranca" && <BillingSection />}
           {s === "seguranca" && <>
             <div className="card p-5"><p className="font-medium mb-1 flex items-center gap-2"><KeyRound size={16} className="text-brand" /> Nova senha</p><p className="text-sm text-muted mb-4">Troque a senha do seu acesso ao FORTE CRM.</p>
               <ActionForm action={changeMyPassword} reset success="Senha alterada com sucesso." className="grid sm:grid-cols-3 gap-4">
@@ -118,6 +121,28 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <p className="text-xs text-muted">Usuários demo entram com a senha <code>demo1234</code> (ex.: rafael.demo@fortecompany.com.br — Comercial; marina.demo@… — Gestor; camila.demo@… — Operacional).</p></div>}
         </div>
       </div>
+    </div>
+  );
+}
+
+async function BillingSection() {
+  const b = await getBillingSettings();
+  const wa = cloudConfigured();
+  return (
+    <div className="card p-5">
+      <p className="font-medium">Cobrança automática</p>
+      <p className="text-sm text-muted mb-4">Todo dia de manhã o CRM confere as parcelas e lembra o cliente 3 dias antes, no dia do vencimento, 1 dia e 7 dias depois. {wa && b.template ? "O lembrete vai direto pelo WhatsApp oficial." : "Enquanto o WhatsApp oficial não estiver ligado, o responsável recebe um aviso e cobra com um clique no botão \"Cobrar\" do Financeiro do cliente (a mensagem já vai pronta, com o Pix)."}</p>
+      <ActionForm action={saveBilling} success="Configurações de cobrança salvas." className="grid sm:grid-cols-2 gap-4">
+        <label className="sm:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={b.enabled} /> Lembretes automáticos ligados</label>
+        <Field label="Chave Pix da empresa" hint="CNPJ, e-mail, celular ou chave aleatória. Se ficar vazio, usa a chave Pix em Senha e dados bancários."><input name="pixKey" className="input" defaultValue={b.pixKey} placeholder="00.000.000/0001-00" /></Field>
+        <Field label="Nome do recebedor (como no banco)"><input name="pixName" className="input" maxLength={25} defaultValue={b.pixName} /></Field>
+        <Field label="Cidade do recebedor"><input name="pixCity" className="input" maxLength={15} defaultValue={b.pixCity} /></Field>
+        <div />
+        <Field label="Template do WhatsApp (nome)" hint={wa ? "Nome do template aprovado na Meta, categoria Utilidade, com 5 variáveis: nome, parcela, valor, quando vence e link do portal." : "Só funciona depois que o WhatsApp oficial for ligado."}><input name="template" className="input" defaultValue={b.template} placeholder="lembrete_parcela" /></Field>
+        <Field label="Idioma do template"><input name="templateLang" className="input" defaultValue={b.templateLang} /></Field>
+        <div className="sm:col-span-2 rounded-xl bg-surface-2 p-3 text-xs text-muted">Texto sugerido para criar o template na Meta: <i>Olá, {"{{1}}"}! A {"{{2}}"} de {"{{3}}"} {"{{4}}"}. Você pode pagar pelo Pix e acompanhar suas parcelas em: {"{{5}}"}</i></div>
+        <div className="sm:col-span-2 flex justify-end"><SubmitButton>Salvar</SubmitButton></div>
+      </ActionForm>
     </div>
   );
 }

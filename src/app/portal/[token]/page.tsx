@@ -4,6 +4,7 @@ import { CheckCircle2, Circle, Clock, CalendarDays, FileText, Wallet, MessageCir
 import { portalData } from "@/lib/portal";
 import { Brand, Unavailable } from "@/app/aprovar/[slug]/[token]/parts";
 import { brl, fmtDate } from "@/lib/format";
+import { PixCopy } from "./pix-copy";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -111,7 +112,7 @@ export default async function PortalPage({ params }: { params: Promise<{ token: 
         {d.installments.length > 0 && (
           <Section icon={Wallet} title="Financeiro">
             <p className="text-sm text-zinc-600">Pago: <b>{brl(paid)}</b> de {brl(total)}</p>
-            <ul className="mt-3 divide-y divide-zinc-100">{d.installments.map((i) => <li key={i.id} className="flex items-center justify-between gap-3 py-2.5 text-sm"><div><p className="font-medium">{i.description || (i.number === 0 ? "Entrada" : `Parcela ${i.number}`)}</p><p className="text-xs text-zinc-500">Vencimento {fmtDate(i.dueDate)}</p></div><div className="flex items-center gap-3"><span className="tabular-nums font-medium">{brl(i.amount)}</span><span className={`rounded-full px-2 py-0.5 text-xs ${INST[i.status]?.cls ?? "bg-zinc-100"}`}>{INST[i.status]?.label ?? i.status}</span></div></li>)}</ul>
+            <ul className="mt-3 divide-y divide-zinc-100">{d.installments.map((i) => <li key={i.id} className="flex items-start justify-between gap-3 py-2.5 text-sm"><div><p className="font-medium">{i.description || (i.number === 0 ? "Entrada" : `Parcela ${i.number}`)}</p><p className="text-xs text-zinc-500">Vencimento {fmtDate(i.dueDate)}</p>{i.pix && <PixCopy code={i.pix} />}</div><div className="flex items-center gap-3"><span className="tabular-nums font-medium">{brl(i.amount)}</span><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${INST[i.status]?.cls ?? "bg-zinc-100"}`}>{INST[i.status]?.label ?? i.status}</span></div></li>)}</ul>
           </Section>
         )}
 

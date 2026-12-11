@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { db, t } from "@/db";
 import { requirePermission, requireUser, hashPassword, verifyPassword } from "@/lib/auth";
 import { audit } from "@/lib/audit";
+import { saveBillingSettings } from "@/lib/services/billing";
 import { createId } from "@/lib/id";
 import { saveIntakeSettings } from "@/lib/services/lead-intake";
 import { saveFile } from "@/lib/storage";
@@ -148,6 +149,18 @@ export async function saveScoring(fd: FormData) {
 export async function loadDemo() { const user = await requirePermission("demo.manage"); await loadDemoData(user.id); await audit(user.id, "create", "demo", null, "Dados de demonstração carregados"); revalidatePath("/", "layout"); }
 export async function clearDemo() { const user = await requirePermission("demo.manage"); const r = await clearDemoData(); await audit(user.id, "delete", "demo", null, `Dados demo removidos (${r.users} usuários, ${r.leads} leads, ${r.clients} clientes)`); revalidatePath("/", "layout"); }
 
+// ── Cobrança automática ──
+export async function saveBilling(fd: FormData) {
+  const user = await requirePermission("settings.manage");
+  const o = toObj(fd);
+  await saveBillingSettings({
+    enabled: o.enabled === "on",
+    pixKey: (o.pixKey ?? "").trim().slice(0, 77), pixName: (o.pixName ?? "").trim().slice(0, 25) || "Forte Company", pixCity: (o.pixCity ?? "").trim().slice(0, 15) || "Fortaleza",
+    template: (o.template ?? "").trim().slice(0, 100), templateLang: (o.templateLang ?? "").trim() || "pt_BR",
+  });
+  await audit(user.id, "update", "settings", "billing", "Configurações de cobrança atualizadas");
+  revalidatePath("/configuracoes");
+}
 // ── Entrada automática de leads ──
 export async function rotateIntakeKey() {
   const user = await requirePermission("settings.manage");
