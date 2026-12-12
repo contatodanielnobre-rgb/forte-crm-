@@ -991,6 +991,12 @@ export const prospects = pgTable("prospects", {
   notes: text("notes"),
   convertedLeadId: text("converted_lead_id").references(() => leads.id, { onDelete: "set null" }),
   ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
+  // origem automática (ex.: "Phantombuster") + id do perfil na origem, para não duplicar (migrations-extra/0300)
+  source: text("source"),
+  externalId: text("external_id"),
+  profileUrl: text("profile_url"),
+  email: text("email"),
+  website: text("website"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index("prospects_status_idx").on(t.status), index("prospects_owner_idx").on(t.ownerId)]);
