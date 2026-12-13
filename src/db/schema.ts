@@ -221,6 +221,19 @@ export const appointments = pgTable("appointments", {
   updatedAt: updatedAt(),
 }, (t) => [index("appointments_start_idx").on(t.startAt), index("appointments_owner_idx").on(t.ownerId)]);
 
+/** Documentos .MD das pastas padrão de cada projeto (cliente). Ver src/lib/projects/structure.ts. Tabela criada por migrations-extra/0310_project_docs.sql */
+export const projectDocs = pgTable("project_docs", {
+  id: id(),
+  clientId: text("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  folder: text("folder").notNull(),
+  name: text("name").notNull().default("README.md"),
+  content: text("content").notNull().default(""),
+  version: integer("version").notNull().default(1),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("project_docs_client_folder_name_uq").on(t.clientId, t.folder, t.name)]);
+
 /** Conta Google conectada por usuário (OAuth). Tokens criptografados com AUTH_SECRET. */
 export const googleAccounts = pgTable("google_accounts", {
   userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
@@ -829,6 +842,10 @@ export const clientsRelations = relations(clients, ({ one, many }) => ({
   documents: many(documents),
   interactions: many(interactions),
   meetings: many(meetings),
+  projectDocs: many(projectDocs),
+}));
+export const projectDocsRelations = relations(projectDocs, ({ one }) => ({
+  client: one(clients, { fields: [projectDocs.clientId], references: [clients.id] }),
 }));
 export const journeyStepsRelations = relations(journeySteps, ({ one }) => ({
   client: one(clients, { fields: [journeySteps.clientId], references: [clients.id] }),

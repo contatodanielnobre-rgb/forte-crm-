@@ -14,7 +14,9 @@ import { authSecretString } from "@/lib/secret";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://www.googleapis.com/calendar/v3";
-export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events"];
+// drive.file: o CRM só enxerga/edita os arquivos que ele mesmo criou no Drive (backup das pastas dos projetos)
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events", DRIVE_SCOPE];
 const APP_TZ = process.env.APP_TZ || "America/Fortaleza";
 
 export const googleRedirectUri = (origin: string) => `${process.env.APP_URL?.replace(/\/$/, "") || origin}/api/google/callback`;
@@ -77,8 +79,8 @@ export async function disconnectAccount(userId: string) {
   await db.update(t.appointments).set({ googleEventId: null, googleUserId: null, googleSyncError: null }).where(eq(t.appointments.googleUserId, userId));
 }
 
-class NotConnected extends Error {}
-async function accessToken(userId: string) {
+export class NotConnected extends Error {}
+export async function accessToken(userId: string) {
   const acc = await db.query.googleAccounts.findFirst({ where: eq(t.googleAccounts.userId, userId) });
   if (!acc) throw new NotConnected();
   if (acc.accessToken && acc.expiresAt && acc.expiresAt.getTime() > Date.now()) return { token: unseal(acc.accessToken), calendarId: acc.calendarId };

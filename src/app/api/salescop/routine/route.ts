@@ -3,6 +3,7 @@ import { runRoutine } from "@/lib/salescop/routine";
 import { processDueChatTasks } from "@/lib/chat/tasks";
 import { runBillingReminders } from "@/lib/services/billing";
 import { notifyRenewals } from "@/lib/services/renewals";
+import { runScheduledDriveBackup } from "@/lib/google/drive";
 import type { RoutineStepKey } from "@/lib/salescop/settings";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +29,9 @@ async function handle(req: NextRequest) {
   const renewals = await notifyRenewals().catch((e) => ({ error: (e as Error).message }));
   // Cobrança automática: lembretes de parcelas (3 dias antes, no dia, 1 e 7 dias depois), uma vez cada
   const billing = await runBillingReminders().catch((e) => ({ error: (e as Error).message }));
-  return NextResponse.json({ ok: true, at: new Date().toISOString(), ...result, chat, renewals, billing });
+  // Backup das pastas dos projetos no Google Drive (só se ligado em Configurações → Pastas e backup; uma vez por dia)
+  const driveBackup = await runScheduledDriveBackup().catch((e) => ({ error: (e as Error).message }));
+  return NextResponse.json({ ok: true, at: new Date().toISOString(), ...result, chat, renewals, billing, driveBackup });
 }
 export const GET = handle;
 export const POST = handle;
