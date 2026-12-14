@@ -42,6 +42,17 @@ export async function updateAppointment(id: string, fd: FormData) {
   await audit(user.id, "update", "appointment", id, `Compromisso "${p.data.title}" atualizado`);
   reval(ap.clientId);
 }
+/** Arrastar e soltar na agenda: muda só a data/hora de início (mantém duração e o resto). */
+export async function moveAppointment(id: string, startAtIso: string) {
+  const { user, ap } = await assertAppt(id);
+  const startAt = new Date(startAtIso);
+  if (Number.isNaN(+startAt)) throw new Error("Data inválida.");
+  if (+startAt === +ap.startAt) return;
+  await db.update(t.appointments).set({ startAt }).where(eq(t.appointments.id, id));
+  await syncAppointment(id);
+  await audit(user.id, "update", "appointment", id, `Compromisso "${ap.title}" movido para ${startAt.toLocaleString("pt-BR", { timeZone: "America/Fortaleza", dateStyle: "short", timeStyle: "short" })}`);
+  reval(ap.clientId);
+}
 export async function deleteAppointment(id: string) {
   const { user, ap } = await assertAppt(id);
   await removeAppointmentEvent(ap);
