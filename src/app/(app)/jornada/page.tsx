@@ -31,7 +31,7 @@ export default async function JourneyPage({ searchParams }: { searchParams: Prom
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Jornada do Cliente" subtitle="Grupo criado → Contrato → Boas-vindas → Formulário → Briefing → Onboarding → Implementação → Reuniões semanais → Relatórios" actions={
+      <PageHeader title="Jornada do Cliente" subtitle="Grupo criado → Boas-vindas → Contrato → Formulário → Briefing → Onboarding → Implementação → Reuniões semanais → Relatórios" actions={
         <div className="flex gap-1 bg-surface border border-line rounded-xl p-1">{[["ativos", "Todos"], ["onboarding", "Em onboarding"], ["atrasados", "Com pendências"], ["concluidos", "100%"]].map(([k, l]) => <Link key={k} href={`?filtro=${k}`} className={`px-3 h-8 grid place-items-center rounded-lg text-sm ${filtro === k ? "bg-brand text-white" : "text-muted hover:text-fg"}`}>{l}</Link>)}</div>} />
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Kpi label="Clientes em acompanhamento" value={enriched.length} icon={Route} tone="brand" />
