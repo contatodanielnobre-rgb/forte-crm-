@@ -22,7 +22,7 @@ SELECT substr(md5(random()::text || c.id || 'PAGAMENTO'), 1, 20), 'PAGAMENTO'::j
        c.id, c.owner_id, now()
 FROM "clients" c
 CROSS JOIN LATERAL (
-  SELECT bool_or(i.status::text = 'PAGO') AS pago, bool_or(i.status::text = 'PARCIAL') AS parcial,
+  SELECT bool_or(i.status::text = 'PAGO' AND i.amount > 0) AS pago, bool_or(i.status::text = 'PARCIAL' AND i.amount > 0) AS parcial,
          (SELECT min(pp.paid_at) FROM "payments" pp WHERE pp.client_id = c.id) AS first_paid
   FROM "installments" i WHERE i.client_id = c.id
 ) p

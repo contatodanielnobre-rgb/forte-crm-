@@ -55,9 +55,10 @@ export async function recalcInstallmentStatuses(clientId?: string) {
 }
 
 /** Etapa "Pagamento" da jornada: concluída quando alguma parcela está paga, em andamento quando há pagamento parcial. Só avança, nunca volta. */
-async function syncPaymentStep(insts: { clientId: string; status: string }[]) {
+async function syncPaymentStep(insts: { clientId: string; status: string; amount: string | number | null }[]) {
   const byClient = new Map<string, "CONCLUIDO" | "EM_ANDAMENTO">();
   for (const i of insts) {
+    if (num(i.amount) <= 0) continue; // parcela de R$ 0 (contrato sem valor) não é pagamento de verdade
     if (i.status === "PAGO") byClient.set(i.clientId, "CONCLUIDO");
     else if (i.status === "PARCIAL" && !byClient.has(i.clientId)) byClient.set(i.clientId, "EM_ANDAMENTO");
   }
