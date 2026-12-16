@@ -72,6 +72,18 @@ O Paper não tem API REST pública; o CRM usa o **servidor MCP remoto** do Paper
 
 Os tokens ficam criptografados na tabela `settings` (chave `paper`). Não precisa de migração.
 
+## Tráfego Pago (Meta Ads) — dashboard ao vivo
+
+Menu **Tráfego Pago** (`/trafego`, permissão `ads.view`: Administrador, Gestor e Operacional). Lê ao vivo, pela Marketing API da Meta, todas as contas de anúncios a que o token tem acesso e mostra, por conta: investimento, resultados, custo por resultado, CTR, CPM e frequência dos últimos 7, 14 ou 30 dias completos comparados com o período anterior; gráficos diários; tabela por campanha; e o quadro **O que fazer agora** (campanha ativa sem entrega, gasto sem resultado, custo por resultado subindo/caindo, frequência alta, CTR baixo). O "resultado" de cada campanha é escolhido pelo objetivo e pelas ações disponíveis (compras, cadastros, conversas no WhatsApp, visitas ou cliques), sem somar tipos diferentes. **Nada é alterado nas contas.**
+
+Configuração (uma vez):
+
+1. No Gerenciador de Negócios da agência → **Usuários do sistema**, crie um usuário (função Administrador ou Funcionário) e atribua a ele as contas de anúncios dos clientes com permissão de **ver desempenho**.
+2. Gere um token desse usuário para um app da Meta com a permissão **ads_read** (o mesmo app do WhatsApp serve).
+3. Na Vercel, cadastre `META_ADS_ACCESS_TOKEN` e faça um novo deploy. O token fica só no servidor.
+
+Regras de cálculo em `src/lib/meta-ads/insights.ts` (testadas em `tests/meta-ads-insights.test.ts`); chamadas à Meta em `src/lib/meta-ads/client.ts`.
+
 ## Estrutura
 
 ```
