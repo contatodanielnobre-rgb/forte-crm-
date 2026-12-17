@@ -11,7 +11,7 @@ export const metadata = { title: "Agende uma conversa", description: "Escolha um
  * FOTO DO DANIEL: salve a foto em public/agendar/daniel-nobre.jpg (quadrada, ~600×600)
  * e troque o valor abaixo para "/agendar/daniel-nobre.jpg". Enquanto for null, aparecem as iniciais.
  */
-const FOTO_DANIEL: string | null = null;
+const FOTO_DANIEL: string | null = "/agendar/daniel-nobre.jpg";
 
 /** Página pública de agendamento. Use ?origem=Instagram para marcar de onde a pessoa veio. */
 export default async function AgendarPage({ searchParams }: { searchParams: Promise<{ origem?: string; utm_source?: string }> }) {
