@@ -234,6 +234,23 @@ export const googleAccounts = pgTable("google_accounts", {
   updatedAt: updatedAt(),
 });
 
+/** Reuniões marcadas pela página pública /agendar (migrations-extra/0400). */
+export const agendamentos = pgTable("agendamentos", {
+  id: id(),
+  nome: text("nome").notNull(),
+  whatsapp: text("whatsapp").notNull(),
+  email: text("email").notNull(),
+  motivo: text("motivo").notNull(),
+  startAt: timestamp("start_at", { withTimezone: true }).notNull(),
+  durationMin: integer("duration_min").notNull().default(30),
+  status: text("status").notNull().default("CONFIRMADO"), // CONFIRMADO | CANCELADO
+  hostUserId: text("host_user_id").references(() => users.id, { onDelete: "set null" }),
+  leadId: text("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  appointmentId: text("appointment_id").references(() => appointments.id, { onDelete: "set null" }),
+  origem: text("origem"),
+  createdAt: createdAt(),
+}, (t) => [index("agendamentos_start_idx").on(t.startAt)]);
+
 export const meetings = pgTable("meetings", {
   id: id(),
   appointmentId: text("appointment_id").notNull().unique().references(() => appointments.id, { onDelete: "cascade" }),
