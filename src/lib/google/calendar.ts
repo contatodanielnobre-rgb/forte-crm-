@@ -191,3 +191,37 @@ export async function backfillUser(userId: string, limit = 100) {
   await syncAppointments(rows.map((r) => r.id));
   return rows.length;
 }
+
+// ───────── Leitura de horários ocupados (página pública /agendar) ─────────
+type GEvent = { status?: string; transparency?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string } };
+
+/**
+ * Intervalos ocupados na agenda Google do usuário entre `from` e `to`.
+ * Usa events.list (o escopo calendar.events já concedido permite leitura), ignorando eventos cancelados
+ * e marcados como "Disponível" (transparent). Eventos de dia inteiro ocupados bloqueiam o dia todo.
+ * Devolve null quando o Google não está configurado/conectado ou falha: quem chama decide o que fazer.
+ */
+export async function listBusy(userId: string, from: Date, to: Date): Promise<{ start: Date; end: Date }[] | null> {
+  if (!googleConfigured()) return null;
+  try {
+    const out: { start: Date; end: Date }[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const q = new URLSearchParams({ timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "250", fields: "nextPageToken,items(status,transparency,start,end)" });
+      if (pageToken) q.set("pageToken", pageToken);
+      const r = (await gcal(userId, "GET", `/events?${q}`)) as unknown as { items?: GEvent[]; nextPageToken?: string } | null;
+      for (const e of r?.items ?? []) {
+        if (e.status === "cancelled" || e.transparency === "transparent") continue;
+        const s = e.start?.dateTime ?? (e.start?.date ? `${e.start.date}T00:00:00-03:00` : null);
+        const f = e.end?.dateTime ?? (e.end?.date ? `${e.end.date}T00:00:00-03:00` : null);
+        if (s && f) out.push({ start: new Date(s), end: new Date(f) });
+      }
+      pageToken = r?.nextPageToken;
+      if (!pageToken) break;
+    }
+    return out;
+  } catch (e) {
+    if (!(e instanceof NotConnected)) console.error("[google-agenda] busy", e);
+    return null;
+  }
+}

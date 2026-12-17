@@ -10,7 +10,8 @@ import { fmtTime, toInputDateTime, toInputDate } from "@/lib/format";
 import { Modal, Field, SubmitButton, Badge } from "@/components/ui";
 import { ActionForm } from "@/components/action-form";
 import { MeetingRow, type ApptRow } from "@/components/meeting-row";
-import { createAppointment, updateAppointment } from "./actions";
+import { useToast } from "@/components/toast";
+import { createAppointment, updateAppointment, moveAppointment } from "./actions";
 
 type A = ApptRow & { startAt: Date | string; ownerId?: string | null; clientId?: string | null; leadId?: string | null; typeId?: string | null; owner: { id: string; name: string } | null; client: { id: string; name: string } | null; lead: { id: string; name: string } | null };
 type Opt = { id: string; name: string };
@@ -21,7 +22,24 @@ const ST_COLOR: Record<string, string> = { REALIZADO: "opacity-60", CANCELADO: "
 export function Calendar(p: Props) {
   const router = useRouter();
   const date = new Date(p.date);
-  const appts = p.appts.map((a) => ({ ...a, startAt: new Date(a.startAt) }));
+  // Arrastar e soltar: posição otimista até o servidor confirmar
+  const toast = useToast();
+  const [moved, setMoved] = React.useState<Record<string, Date>>({});
+  React.useEffect(() => { setMoved({}); }, [p.appts]);
+  const appts = p.appts.map((a) => ({ ...a, startAt: moved[a.id] ?? new Date(a.startAt) }));
+  const onMove = async (id: string, to: Date) => {
+    const a = appts.find((x) => x.id === id);
+    if (!a || +a.startAt === +to) return;
+    setMoved((m) => ({ ...m, [id]: to }));
+    try {
+      await moveAppointment(id, to.toISOString());
+      toast.push(`"${a.title}" movido para ${format(to, "EEE dd/MM 'às' HH:mm", { locale: ptBR })}.`);
+      router.refresh();
+    } catch (e) {
+      setMoved((m) => { const n = { ...m }; delete n[id]; return n; });
+      toast.push((e as Error).message, "error");
+    }
+  };
   const [editing, setEditing] = React.useState<A | null | "new">(null);
   const [newDefault, setNewDefault] = React.useState<Date>(new Date());
   const go = (d: string, v = p.view, u = p.selectedUser) => router.push(`/agenda?v=${v}&d=${toInputDate(d)}${u ? `&u=${u}` : ""}`);
@@ -38,8 +56,8 @@ export function Calendar(p: Props) {
         <button onClick={() => openNew(new Date())} className="btn-primary btn-sm"><Plus size={14} /> Novo compromisso</button>
       </div>
 
-      {p.view === "mes" && <MonthView date={date} appts={appts} chat={p.chatTasks ?? []} onDay={(d) => go(d.toISOString(), "dia")} onNew={openNew} onEdit={setEditing} />}
-      {p.view === "semana" && <WeekView date={date} appts={appts} chat={p.chatTasks ?? []} onNew={openNew} onEdit={setEditing} />}
+      {p.view === "mes" && <MonthView date={date} appts={appts} chat={p.chatTasks ?? []} onDay={(d) => go(d.toISOString(), "dia")} onNew={openNew} onEdit={setEditing} onMove={onMove} />}
+      {p.view === "semana" && <WeekView date={date} appts={appts} chat={p.chatTasks ?? []} onNew={openNew} onEdit={setEditing} onMove={onMove} />}
       {p.view === "dia" && <DayView appts={appts} users={p.users} chat={p.chatTasks ?? []} />}
 
       <Modal open={!!editing} onClose={() => setEditing(null)} title={editing === "new" ? "Novo compromisso" : "Editar compromisso"} size="lg">
@@ -49,9 +67,14 @@ export function Calendar(p: Props) {
   );
 }
 
-function ApptChip({ a, onEdit }: { a: A & { startAt: Date }; onEdit: (a: A) => void }) {
+const DND_TYPE = "application/x-forte-appt";
+function ApptChip({ a, onEdit, draggable }: { a: A & { startAt: Date }; onEdit: (a: A) => void; draggable?: boolean }) {
+  const [dragging, setDragging] = React.useState(false);
   return (
-    <button onClick={() => onEdit(a)} className={cn("block w-full min-w-0 text-left rounded-lg px-1.5 py-1 text-[11px] leading-tight border-l-2 bg-surface-2 hover:bg-brand/10 transition truncate", ST_COLOR[a.status])} style={{ borderColor: a.type?.color ?? "#999" }} title={a.title}>
+    <button onClick={() => onEdit(a)} draggable={draggable}
+      onDragStart={(e) => { e.dataTransfer.setData(DND_TYPE, a.id); e.dataTransfer.setData("text/plain", a.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={() => setDragging(false)}
+      className={cn("block w-full min-w-0 text-left rounded-lg px-1.5 py-1 text-[11px] leading-tight border-l-2 bg-surface-2 hover:bg-brand/10 transition truncate", draggable && "cursor-grab active:cursor-grabbing", dragging && "opacity-40", ST_COLOR[a.status])} style={{ borderColor: a.type?.color ?? "#999" }} title={a.title}>
       <span className="font-medium">{fmtTime(a.startAt)}</span> {a.title}
     </button>
   );
@@ -66,16 +89,20 @@ function ChatChip({ c }: { c: ChatTaskChip }) {
   );
 }
 
-function MonthView({ date, appts, chat, onDay, onNew, onEdit }: { date: Date; appts: (A & { startAt: Date })[]; chat: ChatTaskChip[]; onDay: (d: Date) => void; onNew: (d: Date) => void; onEdit: (a: A) => void }) {
+function MonthView({ date, appts, chat, onDay, onNew, onEdit, onMove }: { date: Date; appts: (A & { startAt: Date })[]; chat: ChatTaskChip[]; onDay: (d: Date) => void; onNew: (d: Date) => void; onEdit: (a: A) => void; onMove: (id: string, to: Date) => void }) {
   const days = eachDayOfInterval({ start: startOfWeek(startOfMonth(date)), end: endOfWeek(endOfMonth(date)) });
+  const [over, setOver] = React.useState<number | null>(null);
   return (
     <div className="card overflow-hidden">
       <div className="grid grid-cols-7 border-b border-line">{["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((d) => <div key={d} className="px-2 py-2 text-[11px] font-medium text-muted uppercase">{d}</div>)}</div>
       <div className="grid grid-cols-7">
         {days.map((d) => { const list = appts.filter((a) => isSameDay(a.startAt, d)); return (
-          <div key={+d} className={cn("min-h-[108px] border-b border-r border-line/70 p-1.5 group", !isSameMonth(d, date) && "bg-surface-2/40")}>
+          <div key={+d} className={cn("min-h-[108px] border-b border-r border-line/70 p-1.5 group transition-colors", !isSameMonth(d, date) && "bg-surface-2/40", over === +d && "bg-brand/10 ring-1 ring-inset ring-brand/50")}
+            onDragOver={(e) => { if (!e.dataTransfer.types.includes(DND_TYPE)) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (over !== +d) setOver(+d); }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}
+            onDrop={(e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData(DND_TYPE); const a = appts.find((x) => x.id === id); if (!a) return; const n = new Date(d); n.setHours(a.startAt.getHours(), a.startAt.getMinutes(), 0, 0); onMove(id, n); }}>
             <div className="flex items-center justify-between mb-1"><button onClick={() => onDay(d)} className={cn("w-6 h-6 rounded-full text-xs grid place-items-center hover:bg-surface-2", isToday(d) && "bg-brand text-white font-semibold")}>{format(d, "d")}</button><button onClick={() => { const n = new Date(d); n.setHours(9, 0, 0, 0); onNew(n); }} className="opacity-0 group-hover:opacity-100 text-muted hover:text-brand"><Plus size={14} /></button></div>
-            <div className="space-y-1">{list.slice(0, 3).map((a) => <ApptChip key={a.id} a={a} onEdit={onEdit} />)}{chat.filter((c) => isSameDay(new Date(c.runAt), d)).slice(0, Math.max(0, 3 - list.length)).map((c) => <ChatChip key={c.id} c={c} />)}{list.length + chat.filter((c) => isSameDay(new Date(c.runAt), d)).length > 3 && <button onClick={() => onDay(d)} className="text-[11px] text-muted hover:text-brand px-1">+{list.length + chat.filter((c) => isSameDay(new Date(c.runAt), d)).length - 3} mais</button>}</div>
+            <div className="space-y-1">{list.slice(0, 3).map((a) => <ApptChip key={a.id} a={a} onEdit={onEdit} draggable />)}{chat.filter((c) => isSameDay(new Date(c.runAt), d)).slice(0, Math.max(0, 3 - list.length)).map((c) => <ChatChip key={c.id} c={c} />)}{list.length + chat.filter((c) => isSameDay(new Date(c.runAt), d)).length > 3 && <button onClick={() => onDay(d)} className="text-[11px] text-muted hover:text-brand px-1">+{list.length + chat.filter((c) => isSameDay(new Date(c.runAt), d)).length - 3} mais</button>}</div>
           </div>
         ); })}
       </div>
@@ -83,9 +110,16 @@ function MonthView({ date, appts, chat, onDay, onNew, onEdit }: { date: Date; ap
   );
 }
 
-function WeekView({ date, appts, chat, onNew, onEdit }: { date: Date; appts: (A & { startAt: Date })[]; chat: ChatTaskChip[]; onNew: (d: Date) => void; onEdit: (a: A) => void }) {
+function WeekView({ date, appts, chat, onNew, onEdit, onMove }: { date: Date; appts: (A & { startAt: Date })[]; chat: ChatTaskChip[]; onNew: (d: Date) => void; onEdit: (a: A) => void; onMove: (id: string, to: Date) => void }) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(date), i));
   const hours = Array.from({ length: 14 }, (_, i) => 7 + i);
+  // Alvo do arraste: dia + hora + minuto (encaixa de 15 em 15 min pela altura dentro da célula)
+  const [over, setOver] = React.useState<{ day: number; h: number; m: number } | null>(null);
+  const slotAt = (e: React.DragEvent<HTMLDivElement>, d: Date, h: number) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const m = Math.min(3, Math.max(0, Math.floor(((e.clientY - r.top) / r.height) * 4))) * 15;
+    return { day: +d, h, m };
+  };
   return (
     <div className="card overflow-x-auto">
       <div className="min-w-[840px]">
@@ -96,15 +130,19 @@ function WeekView({ date, appts, chat, onNew, onEdit }: { date: Date; appts: (A 
           <div key={h} className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-line/60">
             <div className="text-[11px] text-muted px-2 py-1 text-right">{String(h).padStart(2, "0")}:00</div>
             {days.map((d) => { const list = appts.filter((a) => isSameDay(a.startAt, d) && a.startAt.getHours() === h); return (
-              <div key={+d} className={cn("min-h-[52px] min-w-0 overflow-hidden border-l border-line/70 p-1 space-y-1 group", isToday(d) && "bg-brand/[0.02]")} onDoubleClick={() => { const n = new Date(d); n.setHours(h, 0, 0, 0); onNew(n); }}>
-                {list.map((a) => <ApptChip key={a.id} a={a} onEdit={onEdit} />)}
+              <div key={+d} className={cn("relative min-h-[52px] min-w-0 overflow-hidden border-l border-line/70 p-1 space-y-1 group transition-colors", isToday(d) && "bg-brand/[0.02]", over?.day === +d && over.h === h && "bg-brand/10")} onDoubleClick={() => { const n = new Date(d); n.setHours(h, 0, 0, 0); onNew(n); }}
+                onDragOver={(e) => { if (!e.dataTransfer.types.includes(DND_TYPE)) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; const s = slotAt(e, d, h); if (!over || over.day !== s.day || over.h !== s.h || over.m !== s.m) setOver(s); }}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver((o) => (o?.day === +d && o.h === h ? null : o)); }}
+                onDrop={(e) => { e.preventDefault(); const s = slotAt(e, d, h); setOver(null); const id = e.dataTransfer.getData(DND_TYPE); if (!id) return; const n = new Date(d); n.setHours(s.h, s.m, 0, 0); onMove(id, n); }}>
+                {over?.day === +d && over.h === h && <div className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-brand" style={{ top: `${(over.m / 60) * 100}%` }}><span className="absolute right-1 -top-2.5 rounded bg-brand px-1 text-[10px] font-semibold text-white">{format(d, "EEE", { locale: ptBR })} {String(h).padStart(2, "0")}:{String(over.m).padStart(2, "0")}</span></div>}
+                {list.map((a) => <ApptChip key={a.id} a={a} onEdit={onEdit} draggable />)}
                 {chat.filter((c) => isSameDay(new Date(c.runAt), d) && new Date(c.runAt).getHours() === h).map((c) => <ChatChip key={c.id} c={c} />)}
               </div>
             ); })}
           </div>
         ))}
       </div>
-      <p className="text-[11px] text-muted px-3 py-2">Dê dois cliques em um horário para criar um compromisso.</p>
+      <p className="text-[11px] text-muted px-3 py-2">Dê dois cliques em um horário para criar um compromisso · Arraste um compromisso para cima/baixo para mudar o horário e para os lados para mudar o dia.</p>
     </div>
   );
 }

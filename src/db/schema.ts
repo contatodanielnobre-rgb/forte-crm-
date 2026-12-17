@@ -13,7 +13,7 @@ const updatedAt = () => timestamp("updated_at", { withTimezone: true }).notNull(
 // ───────────── Enums ─────────────
 export const roleEnum = pgEnum("role", ["ADMIN", "GESTOR", "COMERCIAL", "OPERACIONAL"]);
 export const clientStatusEnum = pgEnum("client_status", ["ONBOARDING", "ATIVO", "PAUSADO", "ENCERRADO"]);
-export const journeyKeyEnum = pgEnum("journey_key", ["GRUPO_CRIADO", "CONTRATO", "FORMULARIO", "ONBOARDING", "REUNIOES_SEMANAIS", "RELATORIOS", "BOAS_VINDAS", "BRIEFING", "IMPLEMENTACAO"]);
+export const journeyKeyEnum = pgEnum("journey_key", ["GRUPO_CRIADO", "CONTRATO", "FORMULARIO", "ONBOARDING", "REUNIOES_SEMANAIS", "RELATORIOS", "BOAS_VINDAS", "BRIEFING", "IMPLEMENTACAO", "PAGAMENTO"]);
 export const stepStatusEnum = pgEnum("step_status", ["PENDENTE", "EM_ANDAMENTO", "CONCLUIDO"]);
 export const contractStatusEnum = pgEnum("contract_status", ["PENDENTE", "ENVIADO", "ASSINADO", "CANCELADO"]);
 export const installmentStatusEnum = pgEnum("installment_status", ["PENDENTE", "PAGO", "PARCIAL", "ATRASADO", "CANCELADO"]);
@@ -233,6 +233,23 @@ export const googleAccounts = pgTable("google_accounts", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+/** Reuniões marcadas pela página pública /agendar (migrations-extra/0400). */
+export const agendamentos = pgTable("agendamentos", {
+  id: id(),
+  nome: text("nome").notNull(),
+  whatsapp: text("whatsapp").notNull(),
+  email: text("email").notNull(),
+  motivo: text("motivo").notNull(),
+  startAt: timestamp("start_at", { withTimezone: true }).notNull(),
+  durationMin: integer("duration_min").notNull().default(30),
+  status: text("status").notNull().default("CONFIRMADO"), // CONFIRMADO | CANCELADO
+  hostUserId: text("host_user_id").references(() => users.id, { onDelete: "set null" }),
+  leadId: text("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  appointmentId: text("appointment_id").references(() => appointments.id, { onDelete: "set null" }),
+  origem: text("origem"),
+  createdAt: createdAt(),
+}, (t) => [index("agendamentos_start_idx").on(t.startAt)]);
 
 export const meetings = pgTable("meetings", {
   id: id(),

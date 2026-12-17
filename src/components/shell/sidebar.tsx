@@ -7,7 +7,7 @@ import { useUiPrefs } from "./ui-prefs-provider";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/db/schema";
 import { can, type Permission } from "@/lib/permissions";
-import { Megaphone } from "lucide-react";
+import { Megaphone, BadgeDollarSign } from "lucide-react";
 
 export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; perm: Permission }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, perm: "dashboard.view" },
@@ -27,6 +27,7 @@ export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; p
   { href: "/ranking", label: "Ranking de Vendas", icon: Trophy, perm: "ranking.view" },
   { href: "/sales-cop", label: "SALES COP AI", icon: ShieldCheck, perm: "salescop.view" },
   { href: "/criador", label: "Criador de Conteúdo", icon: Wand2, perm: "creator.use" },
+  { href: "/trafego", label: "Tráfego Pago", icon: BadgeDollarSign, perm: "ads.view" },
   { href: "/social-midia", label: "Cliente Social Mídia", icon: Megaphone, perm: "approvals.manage" },
   { href: "/aprovacoes", label: "Aprovações", icon: CheckCheck, perm: "approvals.manage" },
   { href: "/afiliados", label: "Afiliados", icon: Handshake, perm: "affiliates.view" },

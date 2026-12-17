@@ -5,7 +5,7 @@ import type { OfficeData } from "./data";
 const TZ = "America/Fortaleza";
 const fmtShort = (iso) => new Date(iso).toLocaleString("pt-BR", { timeZone: TZ, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const fmtMoney = (n) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const JKEY = { GRUPO_CRIADO: "criar grupo", CONTRATO: "contrato", FORMULARIO: "formulário", ONBOARDING: "onboarding", REUNIOES_SEMANAIS: "reuniões semanais", RELATORIOS: "relatórios", BOAS_VINDAS: "boas-vindas", BRIEFING: "briefing", IMPLEMENTACAO: "implementação" };
+const JKEY = { GRUPO_CRIADO: "criar grupo", CONTRATO: "contrato", FORMULARIO: "formulário", ONBOARDING: "onboarding", REUNIOES_SEMANAIS: "reuniões semanais", RELATORIOS: "relatórios", BOAS_VINDAS: "boas-vindas", BRIEFING: "briefing", IMPLEMENTACAO: "implementação", PAGAMENTO: "pagamento" };
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 
 /** Monta o escritório dentro de `root` (que já contém a marcação de office.tsx). Devolve update() e destroy(). */
