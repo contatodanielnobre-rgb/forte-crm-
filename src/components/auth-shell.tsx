@@ -12,10 +12,6 @@ export function AuthShell({ eyebrow, title, subtitle, footer, children }: { eyeb
         <div className="absolute -bottom-56 right-[-10%] w-[560px] h-[560px] rounded-full bg-[#D91E3A]/15 blur-[150px]" />
         <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-[#D91E3A]/10 to-transparent" />
         <div className="absolute inset-x-0 h-24 bg-gradient-to-b from-transparent via-white/[0.025] to-transparent fx-scan" />
-        <svg className="absolute right-[-180px] top-1/2 -translate-y-1/2 w-[720px] h-[720px] opacity-[0.07] fx-spin hidden lg:block" viewBox="0 0 200 200" fill="none" stroke="white">
-          <circle cx="100" cy="100" r="96" strokeWidth=".4" /><circle cx="100" cy="100" r="74" strokeWidth=".4" strokeDasharray="2 4" /><circle cx="100" cy="100" r="52" strokeWidth=".4" />
-          {Array.from({ length: 24 }, (_, i) => { const a = (i / 24) * Math.PI * 2; return <line key={i} x1={100 + Math.cos(a) * 92} y1={100 + Math.sin(a) * 92} x2={100 + Math.cos(a) * 96} y2={100 + Math.sin(a) * 96} strokeWidth=".6" />; })}
-        </svg>
       </div>
 
       <div className="relative z-10 min-h-screen grid lg:grid-cols-[1.1fr_1fr]">

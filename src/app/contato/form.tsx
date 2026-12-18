@@ -3,8 +3,8 @@ import { useActionState } from "react";
 import { CheckCircle2, Send } from "lucide-react";
 import { submitContact } from "./actions";
 
-export function ContactForm({ source, campaign }: { source: string | null; campaign: string | null }) {
-  const [state, action, pending] = useActionState(submitContact.bind(null, { source, campaign }), undefined);
+export function ContactForm({ source, campaign, tracking }: { source: string | null; campaign: string | null; tracking?: Record<string, string> }) {
+  const [state, action, pending] = useActionState(submitContact.bind(null, { source, campaign, tracking }), undefined);
   const v = (k: string) => state?.values?.[k] ?? "";
   if (state?.done) return (
     <div className="text-center py-6 animate-fadeUp" data-testid="contact-done">

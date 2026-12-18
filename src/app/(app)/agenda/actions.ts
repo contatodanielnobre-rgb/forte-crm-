@@ -9,7 +9,7 @@ import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { setAppointmentStatus } from "@/lib/services/appointments";
 import { syncAppointment, removeAppointmentEvent } from "@/lib/google/calendar";
-import { optStr, intField, fd as toObj } from "@/lib/zod";
+import { optStr, intField, fd as toObj, parseLocalDateTime } from "@/lib/zod";
 
 const reval = (clientId?: string | null) => { ["/agenda", "/reunioes", "/dashboard", "/ranking", "/pipeline", "/jornada"].forEach((p) => revalidatePath(p)); if (clientId) revalidatePath(`/clientes/${clientId}`); };
 
@@ -21,7 +21,7 @@ async function assertAppt(id: string) {
   return { user, ap };
 }
 
-const schema = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr, clientId: optStr, leadId: optStr });
+const schema = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => parseLocalDateTime(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr, clientId: optStr, leadId: optStr });
 
 export async function createAppointment(fd: FormData) {
   const user = await requirePermission("agenda.view");
@@ -40,6 +40,17 @@ export async function updateAppointment(id: string, fd: FormData) {
   await db.update(t.appointments).set({ ...p.data, ownerId }).where(eq(t.appointments.id, id));
   await syncAppointment(id);
   await audit(user.id, "update", "appointment", id, `Compromisso "${p.data.title}" atualizado`);
+  reval(ap.clientId);
+}
+/** Arrastar e soltar na agenda: muda só a data/hora de início (mantém duração e o resto). */
+export async function moveAppointment(id: string, startAtIso: string) {
+  const { user, ap } = await assertAppt(id);
+  const startAt = new Date(startAtIso);
+  if (Number.isNaN(+startAt)) throw new Error("Data inválida.");
+  if (+startAt === +ap.startAt) return;
+  await db.update(t.appointments).set({ startAt }).where(eq(t.appointments.id, id));
+  await syncAppointment(id);
+  await audit(user.id, "update", "appointment", id, `Compromisso "${ap.title}" movido para ${startAt.toLocaleString("pt-BR", { timeZone: "America/Fortaleza", dateStyle: "short", timeStyle: "short" })}`);
   reval(ap.clientId);
 }
 export async function deleteAppointment(id: string) {

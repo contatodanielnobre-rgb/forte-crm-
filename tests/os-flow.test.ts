@@ -17,14 +17,15 @@ beforeAll(async () => {
 
 describe("Forte OS — fluxo entre departamentos (cliente fictício)", () => {
   it("sincroniza o catálogo sem duplicar e sem sobrescrever status", async () => {
-    expect(await syncOsCatalog(db)).toEqual({ departments: 13, agents: 13 });
+    expect(await syncOsCatalog(db)).toEqual({ departments: 14, agents: 15 });
     await setAgentStatus(db, "copywriter", "ATIVO", { userId: ceoId, role: "ADMIN" });
     await syncOsCatalog(db);
-    expect((await db.select().from(s.osDepartments)).length).toBe(13);
+    expect((await db.select().from(s.osDepartments)).length).toBe(14);
     const agents = await db.select().from(s.osAgents);
-    expect(agents.length).toBe(13);
+    expect(agents.length).toBe(15);
     expect(agents.find((a) => a.key === "copywriter")!.status).toBe("ATIVO");
-    expect(agents.filter((a) => a.status === "INATIVO").length).toBe(12);
+    // v2: time atual (9) entra ATIVO; reserva (6) inativa, menos o copywriter ativado acima
+    expect(agents.filter((a) => a.status === "INATIVO").length).toBe(5);
   });
 
   it("só o CEO ativa agentes", async () => {

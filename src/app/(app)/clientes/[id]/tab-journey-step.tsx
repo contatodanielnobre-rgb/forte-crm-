@@ -28,6 +28,12 @@ export function TabJourneyStep({ b, stepKey }: { b: ClientBundle; stepKey: Journ
       <Field label="Data de assinatura"><input name="signedAt" type="date" className="input" defaultValue={d.signedAt ? toInputDate(d.signedAt) : ""} /></Field>
       <Field label="Anexar contrato"><input type="file" name="file" className="text-xs" /></Field>
     </>,
+    PAGAMENTO: <>
+      <Field label="Pago em"><input name="paidAt" type="date" className="input" defaultValue={d.paidAt ? toInputDate(d.paidAt) : ""} /></Field>
+      <Field label="Forma de pagamento"><select name="method" className="input" defaultValue={d.method ?? ""}><option value="">Selecione...</option>{["Pix", "Boleto", "Cartão de crédito", "Transferência", "Dinheiro"].map((m) => <option key={m}>{m}</option>)}</select></Field>
+      <Field label="Anexar comprovante"><input type="file" name="file" className="text-xs" /></Field>
+      <p className="sm:col-span-3 text-xs text-muted">Esta etapa é concluída sozinha quando a entrada ou a 1ª parcela aparece como paga no Financeiro do cliente.</p>
+    </>,
     FORMULARIO: <>
       <Field label="Formulário enviado em"><input name="sentAt" type="date" className="input" defaultValue={d.sentAt ? toInputDate(d.sentAt) : ""} /></Field>
       <Field label="Preenchido em"><input name="filledAt" type="date" className="input" defaultValue={d.filledAt ? toInputDate(d.filledAt) : ""} /></Field>

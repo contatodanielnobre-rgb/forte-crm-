@@ -20,13 +20,13 @@ export function Office({ data }: { data: OfficeData }) {
   }, []);
   React.useEffect(() => { api.current?.update(data); }, [data]);
   // dados frescos do CRM a cada minuto, sem recarregar a cena
-  React.useEffect(() => { const t = setInterval(() => router.refresh(), 60_000); return () => clearInterval(t); }, [router]);
+  React.useEffect(() => { const t = setInterval(() => { if (document.visibilityState === "visible") router.refresh(); }, 30_000); return () => clearInterval(t); }, [router]);
 
   return (
     <div className="fo" ref={root}>
       <style>{CSS}</style>
       <div className="fo-top">
-        <div><h1>Escritório virtual</h1><p className="fo-muted">Cada agente mostra o que está em aberto no CRM agora. Atualiza sozinho a cada minuto.</p></div>
+        <div><h1>Escritório virtual</h1><p className="fo-muted">O time da Forte (humanos e IA) com o trabalho registrado no CRM. O status vem das tarefas e execuções reais. Atualiza a cada 30 s.</p></div>
         <span className="fo-sp" />
         <span className="fo-stat" data-o="st" />
         <span className="fo-muted fo-upd" data-o="upd" />
@@ -78,6 +78,8 @@ const CSS = `
 .fo .av{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;font-weight:800;color:#111;grid-row:span 3}
 .fo .nm{display:flex;align-items:center;gap:8px;font-weight:600;flex-wrap:wrap}
 .fo .pill{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.fo .p-bad{background:#3a1016;color:#ff8a9a}.fo .late{color:#ff8a9a;font-weight:600}
+.fo .lnk{display:block;margin:-2px 4px 4px;font-size:13px;color:#ff8a9a;text-decoration:none;font-weight:600}.fo .lnk:hover{text-decoration:underline}
 .fo .p-work{background:#0f2a22;color:#5fe0b0}.fo .p-walk{background:#2a2410;color:#f5c860}.fo .p-meet{background:#13203a;color:#8fb6ff}.fo .p-break{background:#1f1f25;color:#a8a8b3}
 .fo .role{font-size:13px;color:var(--m)}
 .fo .task{font-size:13px;color:#d8d8d2}.fo .task i{font-style:normal;color:var(--b)}

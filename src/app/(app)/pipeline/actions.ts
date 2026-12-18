@@ -8,8 +8,9 @@ import { can } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
 import { moveLeadToStage, stageByFlag } from "@/lib/services/leads";
 import { notify } from "@/lib/notify";
+import { emitFlow } from "@/lib/os/hooks";
 
-import { optStr, optEmail, optDate, money, intField, fd as toObj } from "@/lib/zod";
+import { optStr, optEmail, optDate, money, intField, fd as toObj, parseLocalDateTime } from "@/lib/zod";
 import { syncAppointment } from "@/lib/google/calendar";
 const leadSchema = z.object({
   name: z.string().min(2, "Informe o nome do lead"),
@@ -38,6 +39,7 @@ export async function createLead(fd: FormData) {
   await db.insert(t.interactions).values({ leadId: lead.id, userId: user.id, type: "sistema", content: "Lead cadastrado." });
   await audit(user.id, "create", "lead", lead.id, `Lead ${lead.name} cadastrado`);
   if (ownerId !== user.id) await notify([ownerId], "Novo lead atribuído a você", lead.name, "/pipeline");
+  await emitFlow({ type: "lead.criado", leadId: lead.id }, { userId: user.id });
   revalidate();
   return lead.id;
 }
@@ -89,7 +91,7 @@ export async function addInteraction(leadId: string, fd: FormData) {
 
 export async function scheduleActivity(leadId: string, fd: FormData) {
   const { user, lead } = await assertLeadAccess(leadId);
-  const p = z.object({ title: z.string().min(2), startAt: z.string().min(1).transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr }).safeParse(toObj(fd));
+  const p = z.object({ title: z.string().min(2), startAt: z.string().min(1).transform((v) => parseLocalDateTime(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr }).safeParse(toObj(fd));
   if (!p.success) throw new Error("Preencha título e data.");
   const [ap] = await db.insert(t.appointments).values({ ...p.data, leadId, ownerId: lead.ownerId ?? user.id }).returning({ id: t.appointments.id });
   await syncAppointment(ap.id);

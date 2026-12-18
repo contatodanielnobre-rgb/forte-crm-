@@ -32,10 +32,20 @@ export async function syncOsCatalog(db: OsDb) {
   for (const a of AGENTS) {
     const departmentId = deptIds.get(a.department);
     if (!departmentId) throw new OsRuleError("CATALOGO", `Departamento ${a.department} inexistente para o agente ${a.key}.`);
-    const v = { name: a.name, roleTitle: a.roleTitle, departmentId, objective: a.objective, responsibilities: a.responsibilities, instructions: a.instructions, tools: a.tools as string[], dataScopes: a.dataScopes as string[], limits: a.limits, qualityCriteria: a.qualityCriteria, kpis: a.kpis, deliveryFormat: a.deliveryFormat, protocol: a.protocol, model: a.model, dailyBudgetUsd: a.dailyBudgetUsd.toFixed(2), catalogVersion: OS_CATALOG_VERSION };
+    const v = { name: a.name, roleTitle: a.roleTitle, departmentId, objective: a.objective, responsibilities: a.responsibilities, instructions: a.instructions, tools: a.tools as string[], dataScopes: a.dataScopes as string[], limits: a.limits, qualityCriteria: a.qualityCriteria, kpis: a.kpis, deliveryFormat: a.deliveryFormat, protocol: a.protocol, model: a.model, dailyBudgetUsd: a.dailyBudgetUsd.toFixed(2), catalogVersion: OS_CATALOG_VERSION,
+      kind: a.kind ?? "IA", autonomyLevel: a.autonomyLevel ?? 1, inOffice: a.inOffice ?? true, goals: a.goals ?? [],
+      // v2: o time atual entra em operação (pedido do CEO em 18/12/2026); a reserva fica inativa. Só muda na troca de versão do catálogo.
+      status: (a.inOffice ?? true) ? ("ATIVO" as const) : ("INATIVO" as const) };
     await db.insert(s.osAgents).values({ key: a.key, ...v })
       .onConflictDoUpdate({ target: s.osAgents.key, set: { ...v, updatedAt: new Date() }, setWhere: sql`${s.osAgents.catalogVersion} < ${OS_CATALOG_VERSION}` });
+    // humano ↔ usuário do CRM (só preenche se ainda não houver vínculo; nunca vincula agente de IA a usuário)
+    if (a.kind === "HUMANO" && a.userName) {
+      await db.execute(sql`update os_agents set user_id = (select id from users where name = ${a.userName} and active and not is_demo order by created_at limit 1)
+        where key = ${a.key} and user_id is null`);
+    }
   }
+  // tarefas já registradas pelas rotinas do Claude ganham o agente da área (o gatilho do banco faz o mapeamento)
+  await db.execute(sql`update tasks set category = category where agent_id is null and category like 'Claude ·%'`);
   return { departments: DEPARTMENTS.length, agents: AGENTS.length };
 }
 
@@ -212,4 +222,9 @@ export async function setAgentStatus(db: OsDb, agentKey: string, status: "INATIV
   const [u] = await db.update(s.osAgents).set({ status, updatedAt: new Date() }).where(eq(s.osAgents.id, agent.id)).returning();
   await logEvent(db, { entityType: "agent", entityId: agent.id, kind: "status", actor, data: { from: agent.status, to: status } });
   return u;
+}
+
+/** `db.execute` devolve um array no postgres-js (produção) e `{ rows }` no PGlite (testes): normaliza. */
+export function rowsOf<T>(res: unknown): T[] {
+  return (Array.isArray(res) ? res : ((res as { rows?: T[] })?.rows ?? [])) as T[];
 }

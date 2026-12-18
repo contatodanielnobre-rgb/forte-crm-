@@ -1,4 +1,5 @@
 "use server";
+import { emitFlow } from "@/lib/os/hooks";
 import { revalidatePath } from "next/cache";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { db, t } from "@/db";
@@ -115,6 +116,7 @@ export async function moveKanbanTask(taskId: string, status: TaskStatus) {
     .update(t.tasks)
     .set({ status, completedAt, updatedAt: new Date() })
     .where(and(eq(t.tasks.id, taskId), eq(t.tasks.assigneeId, user.id), eq(t.tasks.source, "kanban")));
+  if (status === "CONCLUIDA") await emitFlow({ type: "tarefa.concluida", taskId }, { userId: user.id });
 
   revalidatePath("/tarefas");
 }

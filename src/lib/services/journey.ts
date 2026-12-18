@@ -7,6 +7,8 @@ import { getSetting } from "@/lib/bootstrap";
 export const JOURNEY_STEPS: { key: JourneyKey; label: string; short: string; recurring?: boolean; description: string }[] = [
   { key: "GRUPO_CRIADO", label: "Grupo criado", short: "Grupo", description: "Criação do grupo de WhatsApp com o cliente" },
   { key: "BOAS_VINDAS", label: "Mensagem de boas-vindas", short: "Boas-vindas", description: "Mensagem de boas-vindas enviada no grupo, apresentando a equipe e os próximos passos" },
+  { key: "CONTRATO", label: "Contrato", short: "Contrato", description: "Contrato enviado e assinado pelo cliente (sincroniza com a aba Contrato)" },
+  { key: "PAGAMENTO", label: "Pagamento", short: "Pagamento", description: "Primeiro pagamento do cliente (entrada ou 1ª parcela) recebido — sincroniza com o Financeiro" },
   { key: "FORMULARIO", label: "Formulário", short: "Formulário", description: "Formulário estratégico enviado e preenchido" },
   { key: "BRIEFING", label: "Briefing", short: "Briefing", description: "Briefing do negócio: público, oferta, diferenciais, concorrentes e referências" },
   { key: "ONBOARDING", label: "Onboarding", short: "Onboarding", description: "Reunião de alinhamento, objetivos, metas e plano de ação" },
@@ -15,9 +17,9 @@ export const JOURNEY_STEPS: { key: JourneyKey; label: string; short: string; rec
   { key: "RELATORIOS", label: "Relatórios", short: "Relatórios", recurring: true, description: "Entrega recorrente de relatórios de resultados" },
 ];
 export const JOURNEY_KEYS = new Set<string>(JOURNEY_STEPS.map((s) => s.key));
-/** Só as etapas da jornada atual (etapas antigas, como "Contrato", ficam fora da barra e do percentual). */
+/** Só as etapas da jornada atual (etapas antigas ficam fora da barra e do percentual). */
 export const currentSteps = <T extends { key: string }>(steps: T[]) => steps.filter((s) => JOURNEY_KEYS.has(s.key));
-export const DEFAULT_STEP_DAYS: Record<string, number> = { GRUPO_CRIADO: 1, BOAS_VINDAS: 1, FORMULARIO: 3, BRIEFING: 5, ONBOARDING: 7, IMPLEMENTACAO: 14 };
+export const DEFAULT_STEP_DAYS: Record<string, number> = { GRUPO_CRIADO: 1, BOAS_VINDAS: 1, CONTRATO: 2, PAGAMENTO: 3, FORMULARIO: 3, BRIEFING: 5, ONBOARDING: 7, IMPLEMENTACAO: 14 };
 export const stepLabel = (k: JourneyKey) => JOURNEY_STEPS.find((s) => s.key === k)?.label ?? k;
 
 /** Cria a jornada completa para um cliente novo (idempotente). */

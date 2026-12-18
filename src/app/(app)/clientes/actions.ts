@@ -1,4 +1,5 @@
 "use server";
+import { emitFlow } from "@/lib/os/hooks";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -9,7 +10,7 @@ import { disablePortal, ensurePortalToken, portalPath, regeneratePortalToken } f
 import { audit } from "@/lib/audit";
 import { notify, notifyManagers } from "@/lib/notify";
 import { saveFile } from "@/lib/storage";
-import { optStr, optEmail, optDate, money, intField, fd as toObj } from "@/lib/zod";
+import { optStr, optEmail, optDate, money, intField, fd as toObj, parseLocalDateTime } from "@/lib/zod";
 import { createJourneyForClient, setStepStatus, weeklyDates } from "@/lib/services/journey";
 import { generateInstallments, recalcInstallmentStatuses } from "@/lib/services/finance";
 import type { JourneyKey } from "@/db/schema";
@@ -51,6 +52,7 @@ export async function createClient(fd: FormData) {
   await ensureProjectStructure(db as never, c.id).catch((e) => console.error("[pastas] criar estrutura", c.id, e));
   await db.insert(t.interactions).values({ clientId: c.id, userId: user.id, type: "sistema", content: "Cliente cadastrado manualmente." });
   await audit(user.id, "create", "client", c.id, `Cliente ${c.name} cadastrado`);
+  await emitFlow({ type: "cliente.criado", clientId: c.id }, { userId: user.id });
   reval(c.id);
   return c.id;
 }
@@ -173,7 +175,7 @@ export async function generateWeeklyMeetings(clientId: string, fd: FormData) {
 // ───────────── Compromissos / Tarefas / Relatórios / Documentos / Histórico ─────────────
 export async function createClientAppointment(clientId: string, fd: FormData) {
   const { user, client } = await assertClientAccess(clientId, "clients.view");
-  const p = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr }).safeParse(toObj(fd));
+  const p = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => parseLocalDateTime(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr }).safeParse(toObj(fd));
   if (!p.success) throw new Error(p.error.issues[0].message);
   const [ap] = await db.insert(t.appointments).values({ ...p.data, clientId, ownerId: p.data.ownerId ?? client.ownerId ?? user.id }).returning({ id: t.appointments.id });
   await syncAppointment(ap.id);
@@ -190,8 +192,9 @@ export async function createTask(clientId: string, fd: FormData) {
   reval(clientId);
 }
 export async function toggleTask(clientId: string, taskId: string, status: "PENDENTE" | "EM_ANDAMENTO" | "CONCLUIDA") {
-  await assertClientAccess(clientId, "clients.view");
+  const { user } = await assertClientAccess(clientId, "clients.view");
   await db.update(t.tasks).set({ status, completedAt: status === "CONCLUIDA" ? new Date() : null }).where(and(eq(t.tasks.id, taskId), eq(t.tasks.clientId, clientId)));
+  if (status === "CONCLUIDA") await emitFlow({ type: "tarefa.concluida", taskId }, { userId: user.id });
   reval(clientId);
 }
 export async function deleteTask(clientId: string, taskId: string) {
