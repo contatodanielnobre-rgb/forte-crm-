@@ -140,7 +140,10 @@ const I=(text,client,st)=>({text,client:client||'Interno',st});
 function queues(d){
  const userName=id=>d.users.find(u=>u.id===id)?.name;
  const q={};
- q.ops=[...d.tasks.map(t=>I(`Acompanhando: ${t.title}${t.assigneeId?' ('+(userName(t.assigneeId)||'equipe')+')':''}`,t.client,'ops')),
+ const DEPT_OF={'Operações':'ops','Prospecção':'pros','Tráfego':'traf','Social Media':'soc','Financeiro':'fin','Agenda':'agenda'};
+ const cl={};for(const c of d.claude||[]){const dep=DEPT_OF[c.category.replace(/^Claude ·\s*/,'')]||'ops';(cl[dep]=cl[dep]||[]).push(I(`${c.status==='CONCLUIDA'?'Feito':'Aguarda você'}: ${c.title}`,null,null))}
+ const isClaude=t=>String(t.category||'').startsWith('Claude ·');
+ q.ops=[...d.tasks.filter(t=>!isClaude(t)).map(t=>I(`Acompanhando: ${t.title}${t.assigneeId?' ('+(userName(t.assigneeId)||'equipe')+')':''}`,t.client,'ops')),
    ...d.journey.map(j=>I(`Jornada: ${plural(j.pending,'etapa pendente','etapas pendentes')}${j.next?' · próxima: '+(JKEY[j.next]||j.next):''}`,j.client,'mural')),
    ...d.contracts.map(c=>I(`Contrato ${c.status==='ENVIADO'?'enviado, aguardando assinatura':'pendente de envio'}`,c.client,'dir'))];
  const fp=d.prospects.reduce((a,p)=>a+(p.status==='ENCONTRADA'?p.n:0),0),ab=d.prospects.reduce((a,p)=>a+(p.status==='ABORDADA'||p.status==='INTERESSADA'?p.n:0),0);
@@ -152,6 +155,7 @@ function queues(d){
    ...d.installments.map(p=>I(`Parcela ${p.status==='ATRASADO'?'atrasada':'a vencer'} ${fmtMoney(p.amount)} · ${fmtShort(p.dueDate).slice(0,5)}`,p.client,'fin')),
    ...d.contracts.map(c=>I(`Contrato ${c.status.toLowerCase()} no financeiro`,c.client,'fin'))];
  q.agenda=d.appointments.map((a,i)=>I(`${fmtShort(a.startAt)} · ${a.title}${a.owner?' · '+a.owner:''}`,a.client,'m'+(1+i%3)));
+ for(const k of Object.keys(cl))q[k]=[...cl[k],...(q[k]||[])];
  for(const u of d.users)q['u:'+u.id]=d.tasks.filter(t=>t.assigneeId===u.id).map(t=>I(t.title+(t.dueAt?` · até ${fmtShort(t.dueAt).slice(0,5)}`:''),t.client,null));
  return q}
 
@@ -203,7 +207,7 @@ function renderList(){const L=AG.filter(matches);
  const act=AG.filter(a=>a.items.length).length,tot=AG.reduce((n,a)=>n+(a.human?0:a.items.length),0);
  $('st').innerHTML=`<b>${act}</b> de ${AG.length} com demandas · <b>${tot}</b> itens em aberto`;
  AG.forEach(a=>a.lb.classList.toggle('dim',!matches(a)))}
-function renderFeed(){$('feed').innerHTML=data.feed.length?data.feed.map(f=>`<li><time>${esc(fmtShort(f.at))}</time><span>${f.user?`<b>${esc(f.user.split(' ')[0])}</b> · `:''}${esc(f.summary)}</span></li>`).join(''):'<li><span></span><span class="role">Sem registros recentes.</span></li>';
+function renderFeed(){$('feed').innerHTML=data.feed.length?data.feed.map(f=>`<li><time>${esc(fmtShort(f.at))}</time><span>${String(f.entity||'').startsWith('claude')?'<b>Claude</b> · ':f.user?`<b>${esc(f.user.split(' ')[0])}</b> · `:''}${esc(f.summary)}</span></li>`).join(''):'<li><span></span><span class="role">Sem registros recentes.</span></li>';
  $('upd').textContent='Atualizado às '+new Date(data.loadedAt).toLocaleTimeString('pt-BR',{timeZone:TZ,hour:'2-digit',minute:'2-digit'})}
 $('list').onclick=e=>{const b=e.target.closest('.card');if(b)select(AG.find(a=>a.id===b.dataset.id))};
 $('fc').onchange=e=>{filt=e.target.value;renderList()};
