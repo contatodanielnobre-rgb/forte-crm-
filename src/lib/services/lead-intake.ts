@@ -6,6 +6,8 @@ import { createId } from "@/lib/id";
 import { getSetting } from "@/lib/bootstrap";
 import { setSetting } from "@/lib/chat/settings-store";
 import { notify, notifyManagers } from "@/lib/notify";
+import { parseAttribution, type Attribution } from "@/lib/ads/attribution";
+import { saveAttribution } from "@/lib/ads/attribution-db";
 
 /** Entrada automática de leads: formulário do site, página /contato e Meta Ads (via Make, Zapier ou n8n) caem direto no Pipeline. */
 
@@ -23,7 +25,7 @@ export async function saveIntakeSettings(patch: Partial<IntakeSettings>) {
   await setSetting(KEY, { ...(await getIntakeSettings()), ...patch });
 }
 
-export type IntakeInput = { name: string; phone?: string | null; email?: string | null; company?: string | null; message?: string | null; source?: string | null; campaign?: string | null; extra?: Record<string, string> };
+export type IntakeInput = { name: string; phone?: string | null; email?: string | null; company?: string | null; message?: string | null; source?: string | null; campaign?: string | null; extra?: Record<string, string>; attribution?: Attribution | null };
 
 const clean = (v: unknown, max = 300) => { const s = typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : ""; return s ? s.slice(0, max) : null; };
 
@@ -36,7 +38,9 @@ export function normalizeIntake(raw: Record<string, unknown>): IntakeInput {
   const pick = (...keys: string[]) => { for (const k of keys) if (flat[k]) return flat[k]; return null; };
   const first = pick("first_name", "primeiro_nome"), last = pick("last_name", "sobrenome");
   const name = pick("name", "nome", "full_name", "nome_completo", "fullname") ?? ([first, last].filter(Boolean).join(" ") || null);
-  const used = new Set(["name", "nome", "full_name", "nome_completo", "fullname", "first_name", "last_name", "primeiro_nome", "sobrenome", "phone", "telefone", "whatsapp", "phone_number", "celular", "email", "e-mail", "company", "empresa", "company_name", "message", "mensagem", "observacao", "source", "origem", "campaign", "campanha", "utm_campaign", "chave", "key", "website", "redirect"]);
+  const used = new Set(["name", "nome", "full_name", "nome_completo", "fullname", "first_name", "last_name", "primeiro_nome", "sobrenome", "phone", "telefone", "whatsapp", "phone_number", "celular", "email", "e-mail", "company", "empresa", "company_name", "message", "mensagem", "observacao", "source", "origem", "campaign", "campanha", "utm_campaign", "chave", "key", "website", "redirect",
+    // atribuição: vai para colunas próprias do lead, não para as observações
+    "utm_source", "utm_medium", "utm_content", "utm_term", "utm_id", "fbclid", "gclid", "gbraid", "wbraid", "ttclid", "li_fat_id", "campaign_id", "campanha_id", "campaign_name", "adset_id", "adset_name", "ad_group_id", "adgroup_id", "ad_id", "anuncio_id", "ad_name", "leadgen_id", "form_id"]);
   const extra = Object.fromEntries(Object.entries(flat).filter(([k]) => !used.has(k)).slice(0, 20));
   return {
     name: clean(name, 120) ?? "",
@@ -47,6 +51,7 @@ export function normalizeIntake(raw: Record<string, unknown>): IntakeInput {
     source: clean(pick("source", "origem"), 60),
     campaign: clean(pick("campaign", "campanha", "utm_campaign"), 160),
     extra,
+    attribution: parseAttribution(flat),
   };
 }
 
@@ -79,6 +84,7 @@ export async function intakeLead(input: IntakeInput): Promise<{ leadId: string; 
     const l = same[0];
     await db.insert(t.interactions).values({ leadId: l.id, type: "sistema", content: `Fez novo contato pelo ${sourceName}.${details ? `\n${details}` : ""}` });
     await db.update(t.leads).set({ nextActivityAt: new Date() }).where(eq(t.leads.id, l.id));
+    await saveAttribution(l.id, input.attribution ?? null);
     if (l.ownerId) await notify([l.ownerId], "Lead voltou a entrar em contato", `${l.name} · ${sourceName}`, "/pipeline", "info");
     else await notifyManagers("Lead voltou a entrar em contato", `${l.name} · ${sourceName}`, "/pipeline", "info");
     return { leadId: l.id, duplicated: true };
@@ -98,6 +104,7 @@ export async function intakeLead(input: IntakeInput): Promise<{ leadId: string; 
     notes: details || null, stageId: st.id, sourceId: source?.id ?? null, ownerId, nextActivityAt: new Date(),
   }).returning();
   await db.insert(t.interactions).values({ leadId: lead.id, type: "sistema", content: `Lead entrou automaticamente pelo ${sourceName}.` });
+  await saveAttribution(lead.id, input.attribution ?? null);
   const title = `Novo lead: ${lead.name}`;
   const body = `${sourceName}${input.campaign ? ` · ${input.campaign}` : ""}${input.phone ? ` · ${input.phone}` : ""}. Entre em contato agora.`;
   if (ownerId) await notify([ownerId], title, body, "/pipeline", "success");
