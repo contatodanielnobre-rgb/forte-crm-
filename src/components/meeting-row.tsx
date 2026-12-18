@@ -1,13 +1,13 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { CheckCircle2, XCircle, UserX, FileText, ExternalLink, Trash2 } from "lucide-react";
+import { CheckCircle2, XCircle, UserX, FileText, ExternalLink, Trash2, Video, AlertTriangle } from "lucide-react";
 import { Badge, Modal, Field, SubmitButton } from "@/components/ui";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { fmtDateTime, fmtDate } from "@/lib/format";
 import { changeAppointmentStatus, saveMinutes, deleteAppointment } from "@/app/(app)/agenda/actions";
 
-export type ApptRow = { id: string; title: string; startAt: Date; durationMin: number; link: string | null; status: string; description?: string | null; type: { name: string; color: string } | null; owner?: { name: string } | null; client?: { id: string; name: string } | null; lead?: { name: string } | null; meeting?: { id: string; participants: string | null; agenda: string | null; decisions: string | null; notes: string | null; tasks?: { id: string; title: string; status: string; dueAt: Date | null }[] } | null };
+export type ApptRow = { id: string; title: string; startAt: Date; durationMin: number; link: string | null; googleSyncError?: string | null; status: string; description?: string | null; type: { name: string; color: string } | null; owner?: { name: string } | null; client?: { id: string; name: string } | null; lead?: { name: string } | null; meeting?: { id: string; participants: string | null; agenda: string | null; decisions: string | null; notes: string | null; tasks?: { id: string; title: string; status: string; dueAt: Date | null }[] } | null };
 const ST: Record<string, { label: string; tone: "blue" | "green" | "red" | "amber" }> = { AGENDADO: { label: "Agendada", tone: "blue" }, REALIZADO: { label: "Realizada", tone: "green" }, CANCELADO: { label: "Cancelada", tone: "red" }, NAO_COMPARECEU: { label: "Não compareceu", tone: "amber" } };
 
 export function MeetingRow({ a, users, showClient }: { a: ApptRow; users: { id: string; name: string }[]; showClient?: boolean }) {
@@ -22,7 +22,10 @@ export function MeetingRow({ a, users, showClient }: { a: ApptRow; users: { id: 
       </div>
       <Badge tone={ST[a.status]?.tone ?? "blue"}>{ST[a.status]?.label ?? a.status}</Badge>
       <div className="flex items-center gap-1">
-        {a.link && <a href={a.link} target="_blank" className="btn-ghost btn-icon h-8 w-8" title="Abrir link"><ExternalLink size={14} /></a>}
+        {a.link && /meet\.google\.com/.test(a.link) && a.status === "AGENDADO"
+          ? <a href={a.link} target="_blank" rel="noopener noreferrer" className="btn-primary btn-sm" title={a.link}><Video size={13} /> Entrar no Meet</a>
+          : a.link && <a href={a.link} target="_blank" rel="noopener noreferrer" className="btn-ghost btn-icon h-8 w-8" title="Abrir link"><ExternalLink size={14} /></a>}
+        {a.googleSyncError && <span className="text-amber-500 h-8 w-8 inline-flex items-center justify-center" title={`Google Agenda: ${a.googleSyncError}`}><AlertTriangle size={14} /></span>}
         {a.status === "AGENDADO" && <>
           <ActionButton className="btn-ghost btn-icon h-8 w-8 text-emerald-600" action={changeAppointmentStatus.bind(null, a.id, "REALIZADO")} success="Reunião marcada como realizada."><CheckCircle2 size={16} /></ActionButton>
           <ActionButton className="btn-ghost btn-icon h-8 w-8 text-amber-500" action={changeAppointmentStatus.bind(null, a.id, "NAO_COMPARECEU")}><UserX size={16} /></ActionButton>
