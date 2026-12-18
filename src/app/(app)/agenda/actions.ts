@@ -9,7 +9,7 @@ import { audit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { setAppointmentStatus } from "@/lib/services/appointments";
 import { syncAppointment, removeAppointmentEvent } from "@/lib/google/calendar";
-import { optStr, intField, fd as toObj } from "@/lib/zod";
+import { optStr, intField, fd as toObj, parseLocalDateTime } from "@/lib/zod";
 
 const reval = (clientId?: string | null) => { ["/agenda", "/reunioes", "/dashboard", "/ranking", "/pipeline", "/jornada"].forEach((p) => revalidatePath(p)); if (clientId) revalidatePath(`/clientes/${clientId}`); };
 
@@ -21,7 +21,7 @@ async function assertAppt(id: string) {
   return { user, ap };
 }
 
-const schema = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr, clientId: optStr, leadId: optStr });
+const schema = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => parseLocalDateTime(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr, clientId: optStr, leadId: optStr });
 
 export async function createAppointment(fd: FormData) {
   const user = await requirePermission("agenda.view");

@@ -9,7 +9,7 @@ import { disablePortal, ensurePortalToken, portalPath, regeneratePortalToken } f
 import { audit } from "@/lib/audit";
 import { notify, notifyManagers } from "@/lib/notify";
 import { saveFile } from "@/lib/storage";
-import { optStr, optEmail, optDate, money, intField, fd as toObj } from "@/lib/zod";
+import { optStr, optEmail, optDate, money, intField, fd as toObj, parseLocalDateTime } from "@/lib/zod";
 import { createJourneyForClient, setStepStatus, weeklyDates } from "@/lib/services/journey";
 import { generateInstallments, recalcInstallmentStatuses } from "@/lib/services/finance";
 import type { JourneyKey } from "@/db/schema";
@@ -170,7 +170,7 @@ export async function generateWeeklyMeetings(clientId: string, fd: FormData) {
 // ───────────── Compromissos / Tarefas / Relatórios / Documentos / Histórico ─────────────
 export async function createClientAppointment(clientId: string, fd: FormData) {
   const { user, client } = await assertClientAccess(clientId, "clients.view");
-  const p = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => new Date(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr }).safeParse(toObj(fd));
+  const p = z.object({ title: z.string().min(2, "Informe o título"), startAt: z.string().min(1, "Informe a data").transform((v) => parseLocalDateTime(v)), durationMin: intField(60), typeId: optStr, link: optStr, description: optStr, ownerId: optStr }).safeParse(toObj(fd));
   if (!p.success) throw new Error(p.error.issues[0].message);
   const [ap] = await db.insert(t.appointments).values({ ...p.data, clientId, ownerId: p.data.ownerId ?? client.ownerId ?? user.id }).returning({ id: t.appointments.id });
   await syncAppointment(ap.id);
