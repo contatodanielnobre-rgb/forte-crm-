@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { PageHeader, Field, SubmitButton, Avatar, Badge } from "@/components/ui";
+import { PageHeader, Field, SubmitButton, Badge } from "@/components/ui";
+import { AvatarUpload } from "./avatar-upload";
 import { ActionForm, ActionButton } from "@/components/action-form";
 import { CalendarDays } from "lucide-react";
 import { googleConfigured } from "@/lib/google/calendar";
@@ -30,11 +31,10 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
     <div className="max-w-2xl">
       <PageHeader title="Meu perfil" />
       <div className="card p-5">
-        <div className="flex items-center gap-4 mb-5"><Avatar name={u.name} src={u.avatarUrl} size={64} /><div><p className="font-semibold text-lg">{u.name}</p><p className="text-sm text-muted">{u.email}</p><Badge tone="brand" className="mt-1">{ROLE_LABEL[u.role]}</Badge></div></div>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4 mb-5"><AvatarUpload name={u.name} src={u.avatarUrl} /><div><p className="font-semibold text-lg">{u.name}</p><p className="text-sm text-muted">{u.email}</p><Badge tone="brand" className="mt-1">{ROLE_LABEL[u.role]}</Badge></div></div>
         <ActionForm action={updateProfile} success="Perfil atualizado." className="grid sm:grid-cols-2 gap-4">
           <Field label="Nome"><input name="name" className="input" defaultValue={u.name} required /></Field>
-          <Field label="Telefone"><input name="phone" className="input" defaultValue={u.phone ?? ""} /></Field>
-          <Field label="Foto de perfil" className="sm:col-span-2"><input type="file" name="avatar" accept="image/*" className="text-sm" /></Field>
+          <Field label="Telefone"><input name="phone" type="tel" autoComplete="tel" className="input" defaultValue={u.phone ?? ""} placeholder="(84) 99999-9999" /></Field>
           <div className="sm:col-span-2 border-t border-line pt-4"><p className="text-sm font-medium mb-3">Alterar senha</p><div className="grid sm:grid-cols-2 gap-4"><Field label="Senha atual"><input name="currentPassword" type="password" className="input" autoComplete="current-password" /></Field><Field label="Nova senha"><input name="newPassword" type="password" className="input" minLength={8} placeholder="Mín. 8, com letras e números" autoComplete="new-password" /></Field></div></div>
           <div className="sm:col-span-2 flex justify-end"><SubmitButton>Salvar</SubmitButton></div>
         </ActionForm>
