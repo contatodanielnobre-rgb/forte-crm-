@@ -1,5 +1,5 @@
 import {
-  pgTable, pgEnum, text, integer, boolean, timestamp, numeric, jsonb, index, uniqueIndex, primaryKey,
+  pgTable, pgEnum, text, integer, boolean, timestamp, numeric, jsonb, index, uniqueIndex, primaryKey, date,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
@@ -1062,6 +1062,12 @@ export const osAgents = pgTable("os_agents", {
   status: osAgentStatusEnum("status").notNull().default("INATIVO"),
   dailyBudgetUsd: numeric("daily_budget_usd", { precision: 10, scale: 2 }).notNull().default("0"),
   catalogVersion: integer("catalog_version").notNull().default(1),
+  // Escritório v2 (migrations-extra/0600): humano ou IA, usuário do CRM, nível de autonomia (1–3), se está no time atual e metas
+  kind: text("kind").$type<"IA" | "HUMANO">().notNull().default("IA"),
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+  autonomyLevel: integer("autonomy_level").notNull().default(1),
+  inOffice: boolean("in_office").notNull().default(true),
+  goals: jsonb("goals").$type<string[]>().notNull().default([]),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index("os_agents_department_idx").on(t.departmentId)]);
@@ -1098,6 +1104,8 @@ export const osEvents = pgTable("os_events", {
   actorAgentId: text("actor_agent_id").references(() => osAgents.id, { onDelete: "set null" }),
   body: text("body"),
   data: jsonb("data"),
+  /** evita repetir o mesmo gatilho de fluxo (índice único parcial) */
+  dedupeKey: text("dedupe_key"),
   createdAt: createdAt(),
 }, (t) => [index("os_events_entity_idx").on(t.entityType, t.entityId, t.createdAt)]);
 
@@ -1142,6 +1150,35 @@ export const osActionApprovals = pgTable("os_action_approvals", {
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: createdAt(),
 }, (t) => [index("os_action_approvals_status_idx").on(t.status, t.createdAt)]);
+
+// ───────────── Criativos de tráfego (migrations-extra/0600) ─────────────
+export const CREATIVE_STAGES = ["EM_TESTE", "APROVADO", "PRE_ESCALA", "EM_ESCALA", "PAUSADO", "REPROVADO"] as const;
+export type CreativeStage = (typeof CREATIVE_STAGES)[number];
+export const adCreatives = pgTable("ad_creatives", {
+  id: id(),
+  name: text("name").notNull(),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  platform: text("platform").notNull().default("Meta"),
+  campaign: text("campaign"),
+  adSet: text("ad_set"),
+  objective: text("objective"),
+  format: text("format").notNull().default("Vídeo"),
+  publishedAt: date("published_at", { mode: "string" }),
+  spend: money("spend"),
+  impressions: integer("impressions").notNull().default(0),
+  clicks: integer("clicks").notNull().default(0),
+  leads: integer("leads").notNull().default(0),
+  conversions: integer("conversions").notNull().default(0),
+  revenue: money("revenue"),
+  stage: text("stage").$type<CreativeStage>().notNull().default("EM_TESTE"),
+  testResult: text("test_result"),
+  notes: text("notes"),
+  taskId: text("task_id").references(() => tasks.id, { onDelete: "set null" }),
+  createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("ad_creatives_client_idx").on(t.clientId), index("ad_creatives_stage_idx").on(t.stage)]);
+export const adCreativesRelations = relations(adCreatives, ({ one }) => ({ client: one(clients, { fields: [adCreatives.clientId], references: [clients.id] }) }));
 
 export const osDepartmentsRelations = relations(osDepartments, ({ many, one }) => ({
   agents: many(osAgents),

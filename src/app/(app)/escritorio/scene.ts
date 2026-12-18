@@ -174,9 +174,23 @@ function queues(d){
    ...d.installments.map(p=>I(`Parcela ${p.status==='ATRASADO'?'atrasada':'a vencer'} ${fmtMoney(p.amount)} · ${fmtShort(p.dueDate).slice(0,5)}`,p.client,'fin')),
    ...d.contracts.map(c=>I(`Contrato ${c.status.toLowerCase()} no financeiro`,c.client,'fin'))];
  q.agenda=d.appointments.map((a,i)=>I(`${fmtShort(a.startAt)} · ${a.title}${a.owner?' · '+a.owner:''}`,a.client,'m'+(1+i%3)));
- for(const k of Object.keys(cl))q[k]=[...cl[k],...(q[k]||[])];
- for(const u of d.users)q['u:'+u.id]=d.tasks.filter(t=>t.assigneeId===u.id).sort(byLate).map(t=>I((isLate(t)?'Atrasada: ':'')+t.title+(t.dueAt?` · até ${fmtShort(t.dueAt).slice(0,5)}`:''),t.client,null));
- return q}
+ for(const u of d.users)q['u:'+u.id]=d.tasks.filter(t=>t.assigneeId===u.id&&!t.agentId).sort(byLate).map(t=>I((isLate(t)?'Atrasada: ':'')+t.title+(t.dueAt?` · até ${fmtShort(t.dueAt).slice(0,5)}`:''),t.client,null));
+ if(!(d.team||[]).length){for(const k of Object.keys(cl))q[k]=[...cl[k],...(q[k]||[])];return q}
+ // time real: tarefas de cada agente (fluxos + rotinas do Claude) primeiro, depois o que ele acompanha no CRM
+ const TS={PENDENTE:'Na fila',EM_ANDAMENTO:'Em execução',CONCLUIDA:'Concluída'};
+ const r={};const by=k=>(r[k]=r[k]||[]);
+ for(const t of d.teamTasks||[]){const late=t.status!=='CONCLUIDA'&&t.dueAt&&new Date(t.dueAt).getTime()<Date.now();by(t.agentKey).push(I(`${late?'Atrasada':TS[t.status]||t.status}: ${t.title}`,t.client||t.lead,null))}
+ const opsT=d.tasks.filter(t=>!isClaude(t)&&!t.agentId).sort(byLate).map(t=>I(`${isLate(t)?'Atrasada':'Acompanhando'}: ${t.title}${t.assigneeId?' ('+(userName(t.assigneeId)||'equipe')+')':''}`,t.client,'ops'));
+ by('gestor_projetos').push(...opsT,...d.contracts.map(c=>I(`Contrato ${c.status==='ENVIADO'?'enviado, aguardando assinatura':'pendente de envio'}`,c.client,'dir')),...d.journey.map(j=>I(`Jornada: ${plural(j.pending,'etapa pendente','etapas pendentes')}${j.next?' · próxima: '+(JKEY[j.next]||j.next):''}`,j.client,'mural')));
+ by('sdr').push(...(q.pros||[]).filter(i=>!/reuni|proposta|negocia/i.test(i.text)));
+ by('closer').push(...d.leads.filter(l=>l.n&&/reuni|proposta|negocia/i.test(l.stage)).map(l=>I(`Pipeline · ${l.stage}: ${plural(l.n,'lead','leads')}`,null,'recep')));
+ by('gestor_trafego').push(...metaItems);
+ by('customer_success').push(...d.clients.map((c,i)=>I(`${c.status==='ONBOARDING'?'Onboarding':'Acompanhando'} · ${c.service||'serviço a definir'}`,c.name,i%2?'rot':'mural')));
+ by('social_media').push(...(q.soc||[]));
+ by('financeiro').push(...(q.fin||[]));
+ by('agendamento').push(...(q.agenda||[]));
+ const ceo=(d.team||[]).find(m=>m.key==='ceo_humano');if(ceo&&ceo.userId)by('ceo_humano').push(...(q['u:'+ceo.userId]||[]));
+ return r}
 
 const DEPTS=[
  {id:'ops',n:'Head de Operações',r:'IA · tarefas, jornada e contratos',c:'#D91E3A',home:'ops',idle:'cafe1'},
@@ -203,16 +217,23 @@ function addAgent(a,i){Object.assign(a,person(new THREE.Color(a.c).getHex(),skin
  const s=ST[a.home];a.g.position.set(s.x,0,s.z);a.g.rotation.y=s.ry;S.add(a.g);a.g.traverse(o=>o.userData.ag=a);
  a.path=[];a.state='work';a.at=a.home;a.k=-1;a.items=[];a.task=null;a.until=0;a.since=Date.now();
  const d=document.createElement('div');d.className='lb';d.innerHTML=`<span class="d" style="background:${a.c}"></span>`;d.append(a.n);d.onclick=()=>select(a);labels.appendChild(d);a.lb=d;AG.push(a)}
-DEPTS.forEach((a,i)=>addAgent({...a,human:false},i));
-const humans=[...data.users].sort((a,b)=>(a.name.startsWith('Daniel')?-1:0)-(b.name.startsWith('Daniel')?-1:0));
-let hs=0;humans.forEach((u,i)=>{const home=u.name.startsWith('Daniel')&&!AG.some(x=>x.home==='dir')?'dir':HUMAN_SEATS[hs++%HUMAN_SEATS.length];
- addAgent({id:'u:'+u.id,n:u.name.split(' ')[0]+(home==='dir'?' · CEO':''),r:'Equipe · '+u.role.toLowerCase(),c:home==='dir'?'#f1f1ee':'#94A3B8',home,idle:home,human:true},DEPTS.length+i)});
+// Time real do Forte OS (humanos e IA). Sem catálogo aplicado, cai na visão antiga por departamento.
+const SEATS={ceo_humano:['dir','dir','#f1f1ee'],gestor_projetos:['ops','cafe1','#D91E3A'],gestor_trafego:['traf','cafe2','#3B82F6'],sdr:['pros','recep','#38BDF8'],
+ social_media:['soc','quadro','#E879F9'],financeiro:['fin','cafe1','#A3E635'],agendamento:['rel','sofa','#F59E0B'],closer:['dados','recep','#FB7185'],customer_success:['rot','mural','#2DD4BF']};
+const team=data.team||[];
+if(team.length){let extra=0;team.forEach((m,i)=>{const s=SEATS[m.key]||[HUMAN_SEATS[extra%HUMAN_SEATS.length],HUMAN_SEATS[extra++%HUMAN_SEATS.length],'#94A3B8'];
+  addAgent({id:m.key,key:m.key,n:m.key==='ceo_humano'?'Daniel · CEO':m.key==='closer'?'Daniel · Closer':m.name,r:`${m.kind==='HUMANO'?'Humano':'IA'} · ${m.roleTitle}`,c:s[2],home:s[0],idle:s[1],human:m.kind==='HUMANO',status:m.status,statusLabel:m.statusLabel,stats:m.stats},i)})}
+else{DEPTS.forEach((a,i)=>addAgent({...a,human:false},i));
+ const humans=[...data.users].sort((a,b)=>(a.name.startsWith('Daniel')?-1:0)-(b.name.startsWith('Daniel')?-1:0));
+ let hs=0;humans.forEach((u,i)=>{const home=u.name.startsWith('Daniel')&&!AG.some(x=>x.home==='dir')?'dir':HUMAN_SEATS[hs++%HUMAN_SEATS.length];
+  addAgent({id:'u:'+u.id,n:u.name.split(' ')[0]+(home==='dir'?' · CEO':''),r:'Equipe · '+u.role.toLowerCase(),c:home==='dir'?'#f1f1ee':'#94A3B8',home,idle:home,human:true},DEPTS.length+i)})}
 
 const bub=document.createElement('div');bub.className='bub';bub.hidden=true;labels.appendChild(bub);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const SL={work:['Trabalhando','p-work'],walk:['A caminho','p-walk'],meet:['Em reunião','p-meet'],free:['Sem pendências','p-break'],tasks:['Com tarefas','p-work']};
+const SL={work:['Trabalhando','p-work'],walk:['A caminho','p-walk'],meet:['Em reunião','p-meet'],free:['Sem pendências','p-break'],tasks:['Com tarefas','p-work'],
+ TRABALHANDO:['Trabalhando','p-work'],AGUARDANDO:['Aguardando informação','p-walk'],BLOQUEADO:['Bloqueado','p-bad'],DISPONIVEL:['Disponível','p-meet'],CONCLUIDO:['Concluído','p-work'],INATIVO:['Inativo','p-break']};
 const ago=t=>{const s=Math.round((Date.now()-t)/1000);return s<5?'agora':s<60?`há ${s}s`:`há ${Math.round(s/60)} min`};
-function stateOf(a){if(!a.items.length)return'free';if(a.human)return'tasks';if(a.state==='walk')return'walk';if(String(a.at).startsWith('m'))return'meet';return'work'}
+function stateOf(a){if(a.status)return a.status;if(!a.items.length)return'free';if(a.human)return'tasks';if(a.state==='walk')return'walk';if(String(a.at).startsWith('m'))return'meet';return'work'}
 let sel=null,filt='Todos';
 const matches=a=>filt==='Todos'||a.items.some(it=>it.client===filt);
 function renderFilter(){const f=$('fc');const opts=['Todos',...new Set([...data.clients.map(c=>c.name),...Object.values(queues(data)).flat().map(i=>i.client)])];
@@ -220,9 +241,9 @@ function renderFilter(){const f=$('fc');const opts=['Todos',...new Set([...data.
 function renderList(){const L=AG.filter(matches);
  $('list').innerHTML=L.length?L.map(a=>{const s=SL[stateOf(a)];const n=a.items.length;const cur=a.task&&a.items.length?a.task:null;
   return`<button class="card${sel===a?' sel':''}" data-id="${esc(a.id)}"><span class="av" style="background:${a.c}">${esc(a.n[0])}</span>
-  <span class="nm">${esc(a.n)}<span class="pill ${s[1]}">${s[0]}</span></span><span class="role">${esc(a.r)} · ${plural(n,'item','itens')}</span>
+  <span class="nm">${esc(a.n)}<span class="pill ${s[1]}">${s[0]}</span></span><span class="role">${esc(a.r)} · ${a.stats?`${plural(a.stats.open,'tarefa aberta','tarefas abertas')}${a.stats.overdue?` · <b class="late">${a.stats.overdue} atrasada${a.stats.overdue>1?'s':''}</b>`:''}${a.stats.doneToday?` · ${a.stats.doneToday} feita${a.stats.doneToday>1?'s':''} em 24 h`:''}`:plural(n,'item','itens')}</span>
   <span class="task">${cur?`<i>›</i> ${esc(cur.text)}<span class="tag">${esc(cur.client)}</span> <span class="role">· ${ago(a.since)}</span>`:'<span class="role">Nada em aberto no CRM</span>'}</span>
-  ${sel===a&&n>1?`<ul class="q">${a.items.map(it=>`<li>${esc(it.text)} <span class="tag">${esc(it.client)}</span></li>`).join('')}</ul>`:''}</button>`}).join(''):'<p class="role" style="padding:12px">Nada em aberto para este cliente no CRM.</p>';
+  ${sel===a&&n>1?`<ul class="q">${a.items.map(it=>`<li>${esc(it.text)} <span class="tag">${esc(it.client)}</span></li>`).join('')}</ul>`:''}</button>${sel===a&&a.key?`<a class="lnk" href="/forte-os/agentes/${encodeURIComponent(a.key)}">Abrir o painel de ${esc(a.n)} →</a>`:''}`}).join(''):'<p class="role" style="padding:12px">Nada em aberto para este cliente no CRM.</p>';
  const act=AG.filter(a=>a.items.length).length,tot=AG.reduce((n,a)=>n+(a.human?0:a.items.length),0);
  $('st').innerHTML=`<b>${act}</b> de ${AG.length} com demandas · <b>${tot}</b> itens em aberto`;
  AG.forEach(a=>a.lb.classList.toggle('dim',!matches(a)))}
@@ -238,12 +259,16 @@ function select(a){sel=sel===a?null:a;AG.forEach(x=>x.lb.classList.toggle('sel',
 const AISLE=-1.4;
 function go(a,key){const A=ST[a.at],B=ST[key];a.path=[[A.gx,AISLE],[B.gx,AISLE],[B.x,B.z]];if(!String(a.at).startsWith('m')&&!['dir','studio','cam'].includes(a.at))a.path.unshift([A.x,A.z+(SEAT.has(a.at)?.5:0)]);a.state='walk';a.dest=key}
 const taken=(a,st)=>AG.some(o=>o!==a&&(o.at===st||o.dest===st));
-function nextTask(a){if(!a.items.length){a.task=null;const st=taken(a,a.idle)?a.home:a.idle;if(st!==a.at&&!a.human)go(a,st);a.until=performance.now()+30000;return}
+function nextTask(a){
+ // movimento só para quem tem execução real registrada agora; os demais ficam no posto (ou na copa, se inativos/concluídos)
+ if(a.status&&a.status!=='TRABALHANDO'){const st=(a.status==='INATIVO'||a.status==='CONCLUIDO')&&!taken(a,a.idle)?a.idle:a.home;if(st!==a.at&&!a.human&&a.state!=='walk')go(a,st);
+  if(a.items.length){a.k=(a.k+1)%a.items.length;a.task=a.items[a.k];a.since=Date.now()}else a.task=null;a.until=performance.now()+12000;renderList();return}
+ if(!a.items.length){a.task=null;const st=taken(a,a.idle)?a.home:a.idle;if(st!==a.at&&!a.human)go(a,st);a.until=performance.now()+30000;return}
  a.k=(a.k+1)%a.items.length;a.task=a.items[a.k];a.since=Date.now();
  let st=a.human?a.home:(a.task.st||a.home);if(taken(a,st)){if(String(st).startsWith('m'))st='m'+[0,1,2,3,4,5,6,7].find(i=>!taken(a,'m'+i));else st=a.home}
  if(st===a.at||a.human){a.until=performance.now()+(a.human?9000:rnd(10000,16000));showBub(a)}else go(a,st);renderList()}
 let bubA=null,bubT=0;function showBub(a){if(!a.task)return;bubA=a;bubT=performance.now()+4200}
-function update(d){data=d;paintScreens(d);const q=queues(d);AG.forEach(a=>{const old=a.task?.text;a.items=q[a.id]||[];const k=a.items.findIndex(i=>i.text===old);a.k=k>=0?k-1:-1;if(k<0){a.until=0}});renderFilter();renderList();renderFeed()}
+function update(d){data=d;paintScreens(d);const q=queues(d);AG.forEach(a=>{const m=(d.team||[]).find(x=>x.key===a.key);if(m){a.status=m.status;a.stats=m.stats}const old=a.task?.text;a.items=q[a.id]||[];const k=a.items.findIndex(i=>i.text===old);a.k=k>=0?k-1:-1;if(k<0){a.until=0}});renderFilter();renderList();renderFeed()}
 const tmp=new THREE.Vector3();
 function step(a,dt,now){const g=a.g;
  if(a.state==='walk'){const p=a.path[0];if(!p){a.state='work';a.at=a.dest;a.dest=null;g.rotation.y=ST[a.at].ry;a.until=now+rnd(10000,16000);showBub(a);renderList();return}

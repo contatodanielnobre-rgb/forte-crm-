@@ -1,4 +1,5 @@
 import "server-only";
+import { emitFlow } from "@/lib/os/hooks";
 import { and, asc, eq, gte, or, sql } from "drizzle-orm";
 import { subDays } from "date-fns";
 import { db, t } from "@/db";
@@ -109,5 +110,6 @@ export async function intakeLead(input: IntakeInput): Promise<{ leadId: string; 
   const body = `${sourceName}${input.campaign ? ` · ${input.campaign}` : ""}${input.phone ? ` · ${input.phone}` : ""}. Entre em contato agora.`;
   if (ownerId) await notify([ownerId], title, body, "/pipeline", "success");
   await notifyManagers(title, body + (ownerId ? "" : " Ainda sem responsável."), "/pipeline", "success");
+  await emitFlow({ type: "lead.criado", leadId: lead.id });
   return { leadId: lead.id, duplicated: false };
 }
