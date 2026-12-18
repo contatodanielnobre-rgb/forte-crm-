@@ -135,16 +135,21 @@ export async function accountReport(accountId: string, days: number): Promise<Ac
 
 export interface AdsWeekRow { id: string; name: string; status: number; spend: number; clicks: number; impressions: number; leads: number; messages: number }
 
-/** Resumo dos últimos 7 dias de todas as contas numa consulta só (Escritório virtual). Guardado por 15 min no servidor. */
+/** Resumo dos últimos 7 dias de cada conta (Escritório virtual). Uma consulta por conta, em paralelo: uma conta com
+ *  problema (pagamento pendente, sem acesso) não derruba as outras. Guardado por 15 min no servidor. */
 export const adsWeekSummary = unstable_cache(async (): Promise<AdsWeekRow[]> => {
-  type Row = { account_id: string; name: string; account_status: number; insights?: { data?: { spend?: string; inline_link_clicks?: string; impressions?: string; actions?: ActionRow[] }[] } };
-  const rows = await graph<Row>("me/adaccounts", { fields: "account_id,name,account_status,insights.date_preset(last_7d){spend,inline_link_clicks,impressions,actions}", limit: "100" });
-  return rows.map((a) => {
-    const i = a.insights?.data?.[0];
+  type Row = { spend?: string; inline_link_clicks?: string; impressions?: string; actions?: ActionRow[] };
+  const accounts = await listAdAccounts();
+  const res = await Promise.allSettled(accounts.map((a) => graph<Row>(`act_${a.id}/insights`, { level: "account", date_preset: "last_7d", fields: "spend,inline_link_clicks,impressions,actions" }, 1)));
+  const failed = res.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+  if (failed.length) console.warn(`[meta-ads] resumo semanal: ${failed.length} conta(s) sem dados —`, String(failed[0].reason?.message ?? failed[0].reason).slice(0, 200));
+  if (accounts.length && failed.length === accounts.length) throw failed[0].reason;
+  return accounts.map((a, k) => {
+    const r = res[k], i = r.status === "fulfilled" ? r.value[0] : undefined;
     return {
-      id: a.account_id, name: a.name, status: a.account_status,
+      id: a.id, name: a.name, status: a.status,
       spend: Number(i?.spend) || 0, clicks: Number(i?.inline_link_clicks) || 0, impressions: Number(i?.impressions) || 0,
       leads: actionValue(i?.actions, "lead") ?? 0, messages: actionValue(i?.actions, "message") ?? 0,
     };
   }).sort((x, y) => y.spend - x.spend);
-}, ["meta-ads-week-summary"], { revalidate: 900 });
+}, ["meta-ads-week-summary-v2"], { revalidate: 900 });

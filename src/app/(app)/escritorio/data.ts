@@ -56,7 +56,7 @@ export async function loadOfficeData(user: SessionUser): Promise<OfficeData> {
   let ads: OfficeData["ads"] = null;
   if (can(user.role, "ads.view")) {
     if (!metaAdsConfigured()) ads = { state: "off", rows: [] };
-    else try { ads = { state: "ok", rows: await adsWeekSummary() }; } catch { ads = { state: "error", rows: [] }; }
+    else try { ads = { state: "ok", rows: await adsWeekSummary() }; } catch (e) { console.warn("[escritório] Meta Ads indisponível:", (e as Error).message?.slice(0, 200)); ads = { state: "error", rows: [] }; }
   }
   return { ...rows[0].r, ads, loadedAt: new Date().toISOString() };
 }
