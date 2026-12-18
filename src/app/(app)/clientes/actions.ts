@@ -1,4 +1,5 @@
 "use server";
+import { emitFlow } from "@/lib/os/hooks";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -48,6 +49,7 @@ export async function createClient(fd: FormData) {
   await createJourneyForClient(c.id, c.ownerId, c.closedAt);
   await db.insert(t.interactions).values({ clientId: c.id, userId: user.id, type: "sistema", content: "Cliente cadastrado manualmente." });
   await audit(user.id, "create", "client", c.id, `Cliente ${c.name} cadastrado`);
+  await emitFlow({ type: "cliente.criado", clientId: c.id }, { userId: user.id });
   reval(c.id);
   return c.id;
 }
@@ -187,8 +189,9 @@ export async function createTask(clientId: string, fd: FormData) {
   reval(clientId);
 }
 export async function toggleTask(clientId: string, taskId: string, status: "PENDENTE" | "EM_ANDAMENTO" | "CONCLUIDA") {
-  await assertClientAccess(clientId, "clients.view");
+  const { user } = await assertClientAccess(clientId, "clients.view");
   await db.update(t.tasks).set({ status, completedAt: status === "CONCLUIDA" ? new Date() : null }).where(and(eq(t.tasks.id, taskId), eq(t.tasks.clientId, clientId)));
+  if (status === "CONCLUIDA") await emitFlow({ type: "tarefa.concluida", taskId }, { userId: user.id });
   reval(clientId);
 }
 export async function deleteTask(clientId: string, taskId: string) {

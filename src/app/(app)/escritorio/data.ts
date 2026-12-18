@@ -3,11 +3,13 @@ import { sql } from "drizzle-orm";
 import { can } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/auth";
 import { adsWeekSummary, metaAdsConfigured, type AdsWeekRow } from "@/lib/meta-ads/client";
+import type { OsDb } from "@/lib/os/service";
+import { loadTeam, loadTeamTasks, type TeamMember, type TeamTask } from "@/lib/os/team";
 
 /** Dados reais do CRM que alimentam o escritório virtual (uma consulta só). */
 export type OfficeData = {
   users: { id: string; name: string; role: string }[];
-  tasks: { title: string; status: string; dueAt: string | null; client: string | null; assigneeId: string | null; category: string }[];
+  tasks: { title: string; status: string; dueAt: string | null; client: string | null; assigneeId: string | null; category: string; agentId: string | null }[];
   /** Trabalho registrado pelo Claude (tarefas com categoria "Claude · <departamento>"): abertas e concluídas nas últimas 24 h. */
   claude: { title: string; status: string; category: string; at: string }[];
   clients: { name: string; status: string; service: string | null }[];
@@ -21,6 +23,10 @@ export type OfficeData = {
   feed: { summary: string; at: string; user: string | null; entity: string }[];
   /** Meta Ads, últimos 7 dias por conta. null = sem permissão para ver; off = não conectado; error = a Meta recusou. */
   ads: { state: "ok"; rows: AdsWeekRow[] } | { state: "off" | "error"; rows: [] } | null;
+  /** Time real (Forte OS): humanos e agentes de IA com status calculado dos registros. Vazio se o catálogo ainda não foi aplicado. */
+  team: TeamMember[];
+  /** Tarefas atribuídas a cada agente pelos fluxos e pelas rotinas (abertas + concluídas em 24 h). */
+  teamTasks: TeamTask[];
   loadedAt: string;
 };
 
@@ -28,7 +34,7 @@ export async function loadOfficeData(user: SessionUser): Promise<OfficeData> {
   const finance = can(user.role, "finance.view");
   const rows = (await db.execute(sql`select json_build_object(
     'users', coalesce((select json_agg(json_build_object('id', id, 'name', name, 'role', role) order by role, name) from users where active and not is_demo), '[]'),
-    'tasks', coalesce((select json_agg(json_build_object('title', t.title, 'status', t.status, 'dueAt', t.due_at, 'client', trim(c.name), 'assigneeId', t.assignee_id, 'category', t.category) order by t.due_at nulls last)
+    'tasks', coalesce((select json_agg(json_build_object('title', t.title, 'status', t.status, 'dueAt', t.due_at, 'client', trim(c.name), 'assigneeId', t.assignee_id, 'category', t.category, 'agentId', t.agent_id) order by t.due_at nulls last)
         from tasks t left join clients c on c.id = t.client_id where t.status <> 'CONCLUIDA'), '[]'),
     'claude', coalesce((select json_agg(json_build_object('title', title, 'status', status, 'category', category, 'at', coalesce(completed_at, created_at)) order by coalesce(completed_at, created_at) desc)
         from tasks where category like 'Claude ·%' and (status <> 'CONCLUIDA' or completed_at > now() - interval '24 hours')), '[]'),
@@ -58,5 +64,8 @@ export async function loadOfficeData(user: SessionUser): Promise<OfficeData> {
     if (!metaAdsConfigured()) ads = { state: "off", rows: [] };
     else try { ads = { state: "ok", rows: await adsWeekSummary() }; } catch (e) { console.warn("[escritório] Meta Ads indisponível:", (e as Error).message?.slice(0, 200)); ads = { state: "error", rows: [] }; }
   }
-  return { ...rows[0].r, ads, loadedAt: new Date().toISOString() };
+  let team: TeamMember[] = [], teamTasks: TeamTask[] = [];
+  try { [team, teamTasks] = await Promise.all([loadTeam(db as unknown as OsDb), loadTeamTasks(db as unknown as OsDb)]); }
+  catch (e) { console.warn("[escritório] time do Forte OS indisponível:", (e as Error).message?.slice(0, 200)); }
+  return { ...rows[0].r, ads, team, teamTasks, loadedAt: new Date().toISOString() };
 }

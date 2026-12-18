@@ -8,6 +8,7 @@ import { can } from "@/lib/permissions";
 import { audit } from "@/lib/audit";
 import { moveLeadToStage, stageByFlag } from "@/lib/services/leads";
 import { notify } from "@/lib/notify";
+import { emitFlow } from "@/lib/os/hooks";
 
 import { optStr, optEmail, optDate, money, intField, fd as toObj, parseLocalDateTime } from "@/lib/zod";
 import { syncAppointment } from "@/lib/google/calendar";
@@ -38,6 +39,7 @@ export async function createLead(fd: FormData) {
   await db.insert(t.interactions).values({ leadId: lead.id, userId: user.id, type: "sistema", content: "Lead cadastrado." });
   await audit(user.id, "create", "lead", lead.id, `Lead ${lead.name} cadastrado`);
   if (ownerId !== user.id) await notify([ownerId], "Novo lead atribuído a você", lead.name, "/pipeline");
+  await emitFlow({ type: "lead.criado", leadId: lead.id }, { userId: user.id });
   revalidate();
   return lead.id;
 }

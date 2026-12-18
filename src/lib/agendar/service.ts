@@ -6,6 +6,7 @@ import { listBusy, syncAppointment } from "@/lib/google/calendar";
 import { intakeLead } from "@/lib/services/lead-intake";
 import { moveLeadToStage } from "@/lib/services/leads";
 import { notify, notifyManagers } from "@/lib/notify";
+import { emitFlow } from "@/lib/os/hooks";
 import { AGENDA_CONFIG, computeSlots, isSlotAvailable, localDate, localTime, type Busy } from "./slots";
 
 /**
@@ -116,6 +117,7 @@ export async function book(raw: BookingInput, meta: { origem?: string | null } =
   const body = `${when} · ${input.whatsapp} · ${input.motivo.slice(0, 120)}`;
   if (host) await notify([host.id], title, body, "/agenda", "success");
   else await notifyManagers(title, body, "/agenda", "success");
+  await emitFlow({ type: "agendamento.criado", agendamentoId: ag.id });
 
   return { id: ag.id, startAt: startAt.toISOString(), when, link };
 }

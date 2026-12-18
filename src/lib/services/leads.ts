@@ -6,6 +6,7 @@ import { awardPoints, revokePoints, checkGoalBonuses } from "./ranking";
 import { notify, notifyManagers } from "@/lib/notify";
 import { audit } from "@/lib/audit";
 import { num } from "@/lib/format";
+import { emitFlow } from "@/lib/os/hooks";
 
 /** Move o lead de etapa aplicando as automações (venda fechada → cliente, jornada, contrato, ranking). */
 export async function moveLeadToStage(leadId: string, stageId: string, actorId: string, extra: { lossReasonId?: string | null; note?: string | null } = {}) {
@@ -33,6 +34,8 @@ export async function moveLeadToStage(leadId: string, stageId: string, actorId: 
     await revokePoints(lead.ownerId, "VENDA_FECHADA", leadId);
   }
   if (stage.isLost) await notify([lead.ownerId], "Lead marcado como perdido", lead.name, `/pipeline`, "warning");
+  // Escritório: aciona só o agente responsável pela nova etapa (Leticia, Closer; venda → Dener, Railson e Paula)
+  await emitFlow({ type: "lead.etapa", leadId, stageId }, { userId: actorId });
   return { converted };
 }
 
