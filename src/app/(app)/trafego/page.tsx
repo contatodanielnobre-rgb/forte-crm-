@@ -10,6 +10,7 @@ import { accountReport, listAdAccounts, metaAdsConfigured, MetaAdsError, type Ac
 import { cpc, cpr, ctr, delta, RESULT_LABEL, type CampaignRow } from "@/lib/meta-ads/insights";
 import { crmInsights, funnel, matchCampaign, roas, roi, salesByCampaign, type AttributedLead } from "@/lib/ads/attribution";
 import { attributedLeads } from "@/lib/ads/attribution-db";
+import { BmSelect } from "./bm-select";
 import { Delta, FunnelCard, InsightItem, Metric, Platforms, RoiRing, fmtNum, fmtPct, fmtX, type PlatformState } from "./parts";
 
 export const metadata = { title: "Tráfego Pago" };
@@ -24,7 +25,8 @@ const STATUS: Record<string, { label: string; tone: "green" | "gray" | "amber" |
 const ACCOUNT_STATUS: Record<number, string> = { 2: "Desativada", 3: "Pagamento pendente", 7: "Em análise de risco", 9: "Em período de carência", 101: "Encerrada" };
 const ORDERS = { investimento: "Maior investimento", custo: "Menor custo por resultado", resultados: "Mais resultados", roas: "Maior ROAS" } as const;
 type Order = keyof typeof ORDERS;
-type Sp = { conta?: string; dias?: string; q?: string; status?: string; ordem?: string };
+type Sp = { bm?: string; conta?: string; dias?: string; q?: string; status?: string; ordem?: string };
+const NO_BM = "Sem BM identificada";
 
 function platforms(meta: { configured: boolean; accounts: number; error: boolean }): PlatformState[] {
   return [
@@ -52,16 +54,25 @@ export default async function TrafegoPage({ searchParams }: { searchParams: Prom
   }
 
   let accounts: AdAccount[] = [], report: AccountReport | null = null, error: string | null = null;
+  // contas agrupadas pelo BM dono (cliente); o nome do BM só vem se o token tiver business_management
+  const bmOf = (a: AdAccount) => a.business || NO_BM;
+  let bm = "", inBm: AdAccount[] = [];
   try {
     accounts = await listAdAccounts();
-    const selected = accounts.find((a) => a.id === sp.conta) ?? accounts[0];
+    const byConta = accounts.find((a) => a.id === sp.conta);
+    bm = sp.bm && accounts.some((a) => bmOf(a) === sp.bm) ? sp.bm : byConta ? bmOf(byConta) : accounts[0] ? bmOf(accounts[0]) : "";
+    inBm = accounts.filter((a) => bmOf(a) === bm);
+    const selected = inBm.find((a) => a.id === sp.conta) ?? inBm[0];
     if (selected) report = await accountReport(selected.id, days);
   } catch (e) {
     error = e instanceof MetaAdsError ? e.message : "Não foi possível falar com a Meta agora. Tente de novo em instantes.";
   }
-  const current = report?.account?.id ?? sp.conta ?? accounts[0]?.id;
+  const groups = [...new Set(accounts.map(bmOf))].sort((a, b) => (a === NO_BM ? 1 : b === NO_BM ? -1 : a.localeCompare(b, "pt-BR")))
+    .map((name) => ({ name, count: accounts.filter((a) => bmOf(a) === name).length }));
+  const hasBm = accounts.some((a) => a.business);
+  const current = report?.account?.id ?? sp.conta ?? inBm[0]?.id;
   const href = (patch: Partial<Sp>) => {
-    const q = new URLSearchParams({ conta: current ?? "", dias: String(days), ...(sp.q ? { q: sp.q } : {}), ...(sp.status ? { status: sp.status } : {}), ...(sp.ordem ? { ordem: sp.ordem } : {}), ...patch } as Record<string, string>);
+    const q = new URLSearchParams({ bm, conta: current ?? "", dias: String(days), ...(sp.q ? { q: sp.q } : {}), ...(sp.status ? { status: sp.status } : {}), ...(sp.ordem ? { ordem: sp.ordem } : {}), ...patch } as Record<string, string>);
     return `/trafego?${q}`;
   };
 
@@ -82,15 +93,19 @@ export default async function TrafegoPage({ searchParams }: { searchParams: Prom
 
       {accounts.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <nav className="flex gap-1 overflow-x-auto max-w-full bg-surface border border-line rounded-xl p-1" aria-label="Contas de anúncios (clientes)">
-            {accounts.map((a) => <Link key={a.id} href={href({ conta: a.id })} className={cn("px-3 h-9 grid place-items-center rounded-lg text-sm whitespace-nowrap", a.id === current ? "bg-brand text-white" : "text-muted hover:text-fg")} title={a.business ? `${a.business} · ${a.id}` : a.id}>{a.name}</Link>)}
-          </nav>
+          <div className="flex flex-wrap items-center gap-3 min-w-0 max-w-full">
+            {groups.length > 1 && <BmSelect groups={groups} value={bm} days={days} />}
+            <nav className="flex gap-1 overflow-x-auto max-w-full bg-surface border border-line rounded-xl p-1" aria-label="Contas de anúncios do cliente">
+              {inBm.map((a) => <Link key={a.id} href={href({ conta: a.id })} className={cn("px-3 h-9 grid place-items-center rounded-lg text-sm whitespace-nowrap", a.id === current ? "bg-brand text-white" : "text-muted hover:text-fg")} title={`${a.business ?? "Conta"} · ID ${a.id}`}>{a.name}</Link>)}
+            </nav>
+          </div>
           <nav className="flex flex-wrap bg-surface border border-line rounded-xl p-1" aria-label="Período">
             {PERIODS.map((p) => <Link key={p.d} href={href({ dias: String(p.d) })} aria-current={p.d === days ? "true" : undefined} className={cn("px-3 h-9 grid place-items-center rounded-lg text-sm", p.d === days ? "bg-brand text-white font-medium" : "text-muted hover:text-fg")}>{p.label}</Link>)}
           </nav>
         </div>
       )}
 
+      {accounts.length > 0 && !hasBm && <p className="text-xs text-muted -mt-2 mb-4">Para separar as contas por cliente (BM), gere o token da Meta também com a permissão <code>business_management</code> e atualize o META_ADS_ACCESS_TOKEN na Vercel.</p>}
       {report && <Report r={report} days={days} sp={sp} href={href} crm={crm} showSales={showSales} />}
     </div>
   );
@@ -204,7 +219,7 @@ function Report({ r, days, sp, href, crm, showSales }: { r: AccountReport; days:
       <section className="card" data-testid="trafego-campanhas">
         <form method="get" action="/trafego" className="flex flex-wrap items-center gap-2 p-4 border-b border-line">
           <h2 className="font-semibold mr-auto">Campanhas</h2>
-          <input type="hidden" name="conta" value={r.account?.id ?? sp.conta ?? ""} /><input type="hidden" name="dias" value={days} />
+          <input type="hidden" name="bm" value={sp.bm ?? ""} /><input type="hidden" name="conta" value={r.account?.id ?? sp.conta ?? ""} /><input type="hidden" name="dias" value={days} />
           <label className="relative"><span className="sr-only">Buscar campanha</span><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input name="q" defaultValue={sp.q ?? ""} placeholder="Buscar campanha" className="input pl-8 w-48" /></label>
           <label><span className="sr-only">Status</span><select name="status" defaultValue={sp.status ?? ""} className="input w-36"><option value="">Todos os status</option><option value="ativas">Ativas</option><option value="pausadas">Pausadas</option></select></label>
           <label><span className="sr-only">Ordenar por</span><select name="ordem" defaultValue={order} className="input w-52">{Object.entries(ORDERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
