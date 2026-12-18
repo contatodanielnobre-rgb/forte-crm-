@@ -38,9 +38,15 @@ async function graph<T>(path: string, params: Record<string, string> = {}, maxPa
 export interface AdAccount { id: string; name: string; currency: string; status: number; business: string | null }
 
 export async function listAdAccounts(): Promise<AdAccount[]> {
-  const rows = await graph<{ account_id: string; name: string; currency: string; account_status: number; business?: { name?: string } }>(
-    "me/adaccounts", { fields: "account_id,name,currency,account_status,business{name}", limit: "100" },
-  );
+  type Row = { account_id: string; name: string; currency: string; account_status: number; business?: { name?: string } };
+  let rows: Row[];
+  try {
+    rows = await graph<Row>("me/adaccounts", { fields: "account_id,name,currency,account_status,business{name}", limit: "100" });
+  } catch (e) {
+    // o nome do BM exige a permissão business_management; sem ela, lista as contas sem esse detalhe
+    if (!(e instanceof MetaAdsError) || !/business_management/.test(e.message)) throw e;
+    rows = await graph<Row>("me/adaccounts", { fields: "account_id,name,currency,account_status", limit: "100" });
+  }
   return rows.map((a) => ({ id: a.account_id, name: a.name, currency: a.currency, status: a.account_status, business: a.business?.name ?? null }))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
