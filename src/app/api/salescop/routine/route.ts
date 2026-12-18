@@ -3,6 +3,7 @@ import { runRoutine } from "@/lib/salescop/routine";
 import { processDueChatTasks } from "@/lib/chat/tasks";
 import { runBillingReminders } from "@/lib/services/billing";
 import { notifyRenewals } from "@/lib/services/renewals";
+import { runScheduledDriveBackup } from "@/lib/google/drive";
 import type { RoutineStepKey } from "@/lib/salescop/settings";
 import { db } from "@/db";
 import { runDailySweep } from "@/lib/os/flows";
@@ -33,7 +34,9 @@ async function handle(req: NextRequest) {
   const billing = await runBillingReminders().catch((e) => ({ error: (e as Error).message }));
   // Escritório: varredura diária do Head de Operações (atrasos), Sucesso do Cliente (clientes sem contato) e Tráfego (testes vencidos)
   const escritorio = await runDailySweep(db as unknown as OsDb).catch((e) => ({ error: (e as Error).message }));
-  return NextResponse.json({ ok: true, at: new Date().toISOString(), ...result, chat, renewals, billing, escritorio });
+  // Backup das pastas dos projetos no Google Drive (só se ligado em Configurações → Pastas e backup; uma vez por dia)
+  const driveBackup = await runScheduledDriveBackup().catch((e) => ({ error: (e as Error).message }));
+  return NextResponse.json({ ok: true, at: new Date().toISOString(), ...result, chat, renewals, billing, escritorio, driveBackup });
 }
 export const GET = handle;
 export const POST = handle;

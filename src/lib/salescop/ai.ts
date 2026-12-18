@@ -13,6 +13,10 @@ import { buildAiReport, saveAiReport, type AiReportKind } from "./reports";
 import { getSalesCopSettings, type SalesCopSettings } from "./settings";
 import { sendWhatsAppText, whatsappReady } from "./whatsapp";
 import { logExecution, aiCallsToday } from "./log";
+import { claudeSystemPrompt } from "@/lib/claude/personality-store";
+
+/** Prompt do SALES COP + padrão da Forte (tom, regras de aprovação, limites) configurado em Configurações → Personalidade do Claude. */
+const systemPrompt = async () => `${SYSTEM_PROMPT}\n\n${await claudeSystemPrompt({ identity: false })}`;
 
 export type Actor = { id: string | null; name: string; role: Role; system?: boolean };
 type ToolCtx = { actor: Actor; settings: SalesCopSettings; channel: "web" | "whatsapp" | "rotina" };
@@ -61,7 +65,7 @@ export async function askSalesCop(opts: { question: string; actor: Actor; channe
   if ((await aiCallsToday()) >= settings.ai.maxDailyCalls) { await logExecution({ kind: "ia", action: "ask", status: "BLOQUEADO", summary: "Limite diário de chamadas de IA atingido.", actorId: opts.actor.id }); return { answer: `Limite diário de ${settings.ai.maxDailyCalls} consultas à IA atingido. Resposta pelas regras:\n\n${await fallbackAnswer(opts.question, ctx)}`, toolCalls: [], mode: "regras" }; }
   const started = Date.now();
   const messages: Msg[] = [
-    { role: "system", content: `${SYSTEM_PROMPT}\nUsuário atual: ${opts.actor.name} (${opts.actor.role}). Nível de autonomia: ${settings.mode}. Data/hora: ${new Date().toLocaleString("pt-BR")}. Canal: ${ctx.channel}.` },
+    { role: "system", content: `${await systemPrompt()}\nUsuário atual: ${opts.actor.name} (${opts.actor.role}). Nível de autonomia: ${settings.mode}. Data/hora: ${new Date().toLocaleString("pt-BR")}. Canal: ${ctx.channel}.` },
     ...(opts.history ?? []).slice(-8).map((h) => ({ role: h.role, content: h.content }) as Msg),
     { role: "user", content: opts.question },
   ];
@@ -100,7 +104,7 @@ export async function narrate(instruction: string, data: unknown, actorId: strin
   if (!aiAvailable() || !settings.ai.enabled || (await aiCallsToday()) >= settings.ai.maxDailyCalls) return null;
   const started = Date.now();
   try {
-    const res = await openai({ model: settings.ai.model, temperature: settings.ai.temperature, messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: `${instruction}\n\nDADOS (JSON):\n${JSON.stringify(data).slice(0, 40000)}` }] });
+    const res = await openai({ model: settings.ai.model, temperature: settings.ai.temperature, messages: [{ role: "system", content: await systemPrompt() }, { role: "user", content: `${instruction}\n\nDADOS (JSON):\n${JSON.stringify(data).slice(0, 40000)}` }] });
     const text = res.choices[0].message.content?.trim() ?? null;
     await logExecution({ kind: "ia", action: "narrate", summary: instruction.slice(0, 160), tokensIn: res.usage?.prompt_tokens, tokensOut: res.usage?.completion_tokens, durationMs: Date.now() - started, actorId });
     return text;

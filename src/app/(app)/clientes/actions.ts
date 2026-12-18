@@ -15,6 +15,7 @@ import { createJourneyForClient, setStepStatus, weeklyDates } from "@/lib/servic
 import { generateInstallments, recalcInstallmentStatuses } from "@/lib/services/finance";
 import type { JourneyKey } from "@/db/schema";
 import { syncAppointment, syncAppointments, removeAppointmentEvent } from "@/lib/google/calendar";
+import { ensureProjectStructure } from "@/lib/projects/docs";
 
 const reval = (id?: string) => { revalidatePath("/clientes"); if (id) revalidatePath(`/clientes/${id}`); revalidatePath("/jornada"); revalidatePath("/financeiro"); revalidatePath("/dashboard"); revalidatePath("/agenda"); revalidatePath("/reunioes"); };
 
@@ -47,6 +48,8 @@ export async function createClient(fd: FormData) {
   await db.insert(t.contracts).values({ clientId: c.id, totalValue: d.contractValue.toFixed(2), installments: 1, firstDueDate: new Date() });
   await generateInstallments(c.id);
   await createJourneyForClient(c.id, c.ownerId, c.closedAt);
+  // pastas .MD do projeto (canônicos, critérios, agenda, dossiê, ...): falha aqui não impede o cadastro
+  await ensureProjectStructure(db as never, c.id).catch((e) => console.error("[pastas] criar estrutura", c.id, e));
   await db.insert(t.interactions).values({ clientId: c.id, userId: user.id, type: "sistema", content: "Cliente cadastrado manualmente." });
   await audit(user.id, "create", "client", c.id, `Cliente ${c.name} cadastrado`);
   await emitFlow({ type: "cliente.criado", clientId: c.id }, { userId: user.id });

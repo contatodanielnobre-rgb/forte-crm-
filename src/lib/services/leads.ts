@@ -1,4 +1,5 @@
 import { eq, and, inArray } from "drizzle-orm";
+import { ensureProjectStructure } from "@/lib/projects/docs";
 import { db, t } from "@/db";
 import { createJourneyForClient } from "./journey";
 import { generateInstallments } from "./finance";
@@ -52,6 +53,7 @@ export async function convertLeadToClient(leadId: string, actorId: string) {
   await db.insert(t.contracts).values({ clientId: client.id, totalValue: lead.value, installments: 1, firstDueDate: new Date(), status: "PENDENTE" });
   await generateInstallments(client.id);
   await createJourneyForClient(client.id, lead.ownerId, client.closedAt);
+  await ensureProjectStructure(db as never, client.id).catch((e) => console.error("[pastas] criar estrutura", client.id, e));
   await db.insert(t.interactions).values({ clientId: client.id, userId: actorId, type: "sistema", content: "Cliente criado automaticamente a partir da venda fechada no pipeline." });
   await audit(actorId, "create", "client", client.id, `Cliente ${client.name} criado a partir do lead`);
   await notify([lead.ownerId], "Novo cliente criado", `${client.name} entrou em onboarding. Jornada de entrega gerada.`, `/clientes/${client.id}`, "success");
