@@ -68,6 +68,7 @@ export interface AccountReport {
   daily: { label: string; spend: number; results: number }[];
   mainKind: ResultKind | null;
   insights: ReturnType<typeof buildInsights>;
+  fetchedAt: string;
 }
 
 export async function accountReport(accountId: string, days: number): Promise<AccountReport> {
@@ -80,7 +81,7 @@ export async function accountReport(accountId: string, days: number): Promise<Ac
     insights(id, range.current, { time_increment: "1" }),
     Promise.all([range.current, range.previous].map((r) =>
       graph<InsightRow>(`act_${id}/insights`, { level: "account", fields: "spend,impressions,reach,frequency,inline_link_clicks", time_range: JSON.stringify(r) }))),
-    graph<{ id: string; name: string; effective_status: string; objective?: string }>(`act_${id}/campaigns`, { fields: "id,name,effective_status,objective", limit: "200" }),
+    graph<{ id: string; name: string; effective_status: string; objective?: string; daily_budget?: string; lifetime_budget?: string }>(`act_${id}/campaigns`, { fields: "id,name,effective_status,objective,daily_budget,lifetime_budget", limit: "200" }),
     listAdAccounts().catch(() => [] as AdAccount[]),
   ]);
 
@@ -91,7 +92,9 @@ export async function accountReport(accountId: string, days: number): Promise<Ac
     const c = cur.find((r) => r.campaign_id === cid), pv = prev.find((r) => r.campaign_id === cid), meta = campaigns.find((x) => x.id === cid);
     const objective = meta?.objective ?? c?.objective ?? pv?.objective ?? null;
     const kind = pickResultKind(objective, c?.actions, pv?.actions);
-    return { id: cid, name: meta?.name ?? c?.campaign_name ?? pv?.campaign_name ?? cid, status: meta?.effective_status ?? "—", objective, kind, current: toMetrics(c, kind), previous: toMetrics(pv, kind) };
+    // orçamento vem em centavos da moeda da conta; campanhas com orçamento nos conjuntos (ABO) não têm orçamento próprio
+    const dailyBudget = meta?.daily_budget ? Number(meta.daily_budget) / 100 : null;
+    return { id: cid, name: meta?.name ?? c?.campaign_name ?? pv?.campaign_name ?? cid, status: meta?.effective_status ?? "—", objective, kind, dailyBudget, current: toMetrics(c, kind), previous: toMetrics(pv, kind) };
   }).sort((a, b) => b.current.spend - a.current.spend || b.previous.spend - a.previous.spend);
 
   // resultado principal da conta = o tipo com mais investimento no período
@@ -119,5 +122,6 @@ export async function accountReport(accountId: string, days: number): Promise<Ac
     range, total, campaigns: rows, mainKind,
     daily: [...series.entries()].map(([day, v]) => ({ label: `${day.slice(8, 10)}/${day.slice(5, 7)}`, spend: Math.round(v.spend * 100) / 100, results: v.results })),
     insights: buildInsights(rows),
+    fetchedAt: new Date().toISOString(),
   };
 }

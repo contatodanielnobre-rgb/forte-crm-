@@ -14,19 +14,20 @@ describe("agendar — horários", () => {
     const times = monday.slots.map(localTime);
     // antecedência de 3h: a partir das 11:00
     expect(times[0]).toBe("11:00");
-    expect(times).not.toContain("12:00");
+    expect(times).toContain("12:00");
+    expect(times).not.toContain("13:00");
     expect(times).toContain("14:00");
-    expect(times.at(-1)).toBe("17:30");
-    expect(days[1].slots.map(localTime).slice(0, 2)).toEqual(["09:00", "09:30"]);
+    expect(times.at(-1)).toBe("18:00");
+    expect(times).not.toContain("11:30");
+    expect(days[1].slots.map(localTime).slice(0, 2)).toEqual(["10:00", "11:00"]);
   });
 
   it("bloqueia horários que colidem com compromissos", () => {
-    const busy = [{ start: localToUtc("2026-12-22", 9 * 60 + 15), end: localToUtc("2026-12-22", 10 * 60) }];
+    const busy = [{ start: localToUtc("2026-12-22", 10 * 60 + 15), end: localToUtc("2026-12-22", 11 * 60) }];
     const tue = computeSlots(now, busy).find((d) => d.date === "2026-12-22")!;
     const times = tue.slots.map(localTime);
-    expect(times).not.toContain("09:00");
-    expect(times).not.toContain("09:30");
-    expect(times).toContain("10:00");
+    expect(times).not.toContain("10:00");
+    expect(times).toContain("11:00");
   });
 
   it("fecha o dia quando atinge o limite de reuniões", () => {
@@ -35,9 +36,9 @@ describe("agendar — horários", () => {
   });
 
   it("valida o horário escolhido", () => {
-    expect(isSlotAvailable(localToUtc("2026-12-22", 9 * 60).toISOString(), now, [])).toBe(true);
-    expect(isSlotAvailable(localToUtc("2026-12-22", 9 * 60 + 10).toISOString(), now, [])).toBe(false); // fora da grade
-    expect(isSlotAvailable(localToUtc("2026-12-26", 9 * 60).toISOString(), now, [])).toBe(false); // sábado
-    expect(isSlotAvailable(localToUtc("2026-12-21", 9 * 60).toISOString(), now, [])).toBe(false); // em cima da hora
+    expect(isSlotAvailable(localToUtc("2026-12-22", 10 * 60).toISOString(), now, [])).toBe(true);
+    expect(isSlotAvailable(localToUtc("2026-12-22", 10 * 60 + 30).toISOString(), now, [])).toBe(false); // fora da grade
+    expect(isSlotAvailable(localToUtc("2026-12-26", 10 * 60).toISOString(), now, [])).toBe(false); // sábado
+    expect(isSlotAvailable(localToUtc("2026-12-21", 10 * 60).toISOString(), now, [])).toBe(false); // em cima da hora
   });
 });

@@ -67,7 +67,7 @@ export function Booking({ days, origem }: { days: DaySlots[]; origem: string | n
   return (
     <div data-testid="agendar-horarios">
       <h2 className="text-lg font-semibold">Escolha o melhor dia</h2>
-      <p className="text-sm text-white/50 mt-0.5">Horários livres na agenda do Daniel</p>
+      <p className="text-sm text-white/50 mt-0.5">Horários livres na agenda de nossa equipe</p>
       {state?.error && <p className="mt-3 text-sm text-red-300 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2" role="alert">{state.error}</p>}
       <div className="mt-4 flex gap-2 overflow-x-auto pb-2 -mx-1 px-1 snap-x">
         {days.map((d) => {

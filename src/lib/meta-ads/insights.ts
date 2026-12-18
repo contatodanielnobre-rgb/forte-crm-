@@ -62,6 +62,8 @@ export function delta(current: number | null, previous: number | null): number |
 
 export interface CampaignRow {
   id: string; name: string; status: string; objective: string | null; kind: ResultKind;
+  /** orçamento diário da campanha (CBO), em reais; null quando o orçamento está nos conjuntos */
+  dailyBudget?: number | null;
   current: Metrics; previous: Metrics;
 }
 

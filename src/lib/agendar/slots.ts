@@ -4,9 +4,9 @@
  */
 
 export const AGENDA_CONFIG = {
-  durationMin: 30,            // duração da reunião
+  durationMin: 60,            // duração da reunião
   // janelas de atendimento (hora local, [início, fim) em minutos desde 00:00)
-  windows: [[9 * 60, 12 * 60], [14 * 60, 18 * 60]] as [number, number][],
+  windows: [[10 * 60, 13 * 60], [14 * 60, 19 * 60]] as [number, number][],
   weekdays: [1, 2, 3, 4, 5],  // seg a sex (0 = domingo)
   minNoticeMin: 3 * 60,       // antecedência mínima
   horizonDays: 14,            // até quantos dias à frente
