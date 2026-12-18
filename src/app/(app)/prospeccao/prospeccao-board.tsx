@@ -226,6 +226,14 @@ function ProspectCard({ prospect, onEdit, onMove, onDelete, onConvert, colIndex 
             <Phone className="w-3 h-3 inline mr-0.5" />{prospect.phone}
           </span>
         )}
+        {prospect.source && (
+          <span className="text-xs text-violet-600" title="Importado automaticamente">⚡ {prospect.source}</span>
+        )}
+        {prospect.profileUrl && /^https:\/\//.test(prospect.profileUrl) && (
+          <a href={prospect.profileUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 hover:underline inline-flex items-center gap-0.5">
+            Ver perfil <ExternalLink className="w-3 h-3" />
+          </a>
+        )}
       </div>
 
       {/* Notes */}

@@ -64,7 +64,8 @@ async function nextOwner(s: IntakeSettings): Promise<string | null> {
   return owner;
 }
 
-export async function intakeLead(input: IntakeInput): Promise<{ leadId: string; duplicated: boolean }> {
+/** silent: não avisa lead a lead (importação em lote, ex.: Phantombuster, que manda um aviso-resumo no fim). */
+export async function intakeLead(input: IntakeInput, opts: { silent?: boolean } = {}): Promise<{ leadId: string; duplicated: boolean }> {
   if (!input.name || input.name.length < 2) throw new Error("Informe o nome.");
   const digits = (input.phone ?? "").replace(/\D/g, "");
   if (digits.length < 10 && !input.email) throw new Error("Informe um WhatsApp com DDD ou um e-mail.");
@@ -85,7 +86,8 @@ export async function intakeLead(input: IntakeInput): Promise<{ leadId: string; 
     await db.insert(t.interactions).values({ leadId: l.id, type: "sistema", content: `Fez novo contato pelo ${sourceName}.${details ? `\n${details}` : ""}` });
     await db.update(t.leads).set({ nextActivityAt: new Date() }).where(eq(t.leads.id, l.id));
     await saveAttribution(l.id, input.attribution ?? null);
-    if (l.ownerId) await notify([l.ownerId], "Lead voltou a entrar em contato", `${l.name} · ${sourceName}`, "/pipeline", "info");
+    if (opts.silent) { /* aviso-resumo fica com quem chamou */ }
+    else if (l.ownerId) await notify([l.ownerId], "Lead voltou a entrar em contato", `${l.name} · ${sourceName}`, "/pipeline", "info");
     else await notifyManagers("Lead voltou a entrar em contato", `${l.name} · ${sourceName}`, "/pipeline", "info");
     return { leadId: l.id, duplicated: true };
   }
@@ -107,6 +109,7 @@ export async function intakeLead(input: IntakeInput): Promise<{ leadId: string; 
   await saveAttribution(lead.id, input.attribution ?? null);
   const title = `Novo lead: ${lead.name}`;
   const body = `${sourceName}${input.campaign ? ` · ${input.campaign}` : ""}${input.phone ? ` · ${input.phone}` : ""}. Entre em contato agora.`;
+  if (opts.silent) return { leadId: lead.id, duplicated: false };
   if (ownerId) await notify([ownerId], title, body, "/pipeline", "success");
   await notifyManagers(title, body + (ownerId ? "" : " Ainda sem responsável."), "/pipeline", "success");
   return { leadId: lead.id, duplicated: false };

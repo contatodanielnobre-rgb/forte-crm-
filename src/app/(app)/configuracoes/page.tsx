@@ -18,8 +18,10 @@ import { CopyField } from "./lead-intake";
 import { saveCompany, saveGoals, createUser, updateUser, addListItem, removeListItem, toggleTypeCommercial, saveStage, moveStage, deleteStage, saveScoring, loadDemo, clearDemo, changeMyPassword, saveBank, saveBilling, rotateIntakeKey, saveIntakeDistribution } from "./actions";
 import { disconnectPaperAction, savePaperFile } from "./paper-actions";
 import { PaperDiagnostic } from "./paper-diagnostic";
+import { savePhantomConfig, savePhantomAgents, syncPhantomNow, rotatePhantomSecret, disconnectPhantom } from "./phantom-actions";
+import { getPhantomSettings, listAgents, maskKey, type PhantomAgent } from "@/lib/phantombuster/client";
 import { paperStatus } from "@/lib/paper/client";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, fmtDateTime } from "@/lib/format";
 
 export const metadata = { title: "Configurações" };
 export const dynamic = "force-dynamic";
@@ -101,6 +103,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </> : <a href="/api/paper/connect" className="btn-primary btn-sm w-fit">Conectar Paper</a>}
           </div>}
 
+          {s === "integracoes" && <PhantomSection users={users.filter((u) => u.active && !u.isDemo)} />}
+
           {s === "empresa" && <div className="card p-5"><p className="font-medium mb-4">Dados da empresa</p>
             <ActionForm action={saveCompany} success="Dados salvos." className="grid sm:grid-cols-2 gap-4">
               <Field label="Nome"><input name="name" className="input" defaultValue={company.name} /></Field><Field label="Slogan"><input name="tagline" className="input" defaultValue={company.tagline ?? ""} /></Field>
@@ -165,6 +169,47 @@ async function BillingSection() {
         <div className="sm:col-span-2 rounded-xl bg-surface-2 p-3 text-xs text-muted">Texto sugerido para criar o template na Meta: <i>Olá, {"{{1}}"}! A {"{{2}}"} de {"{{3}}"} {"{{4}}"}. Você pode pagar pelo Pix e acompanhar suas parcelas em: {"{{5}}"}</i></div>
         <div className="sm:col-span-2 flex justify-end"><SubmitButton>Salvar</SubmitButton></div>
       </ActionForm>
+    </div>
+  );
+}
+
+async function PhantomSection({ users }: { users: { id: string; name: string }[] }) {
+  const cfg = await getPhantomSettings();
+  let agents: PhantomAgent[] = []; let agentsError = "";
+  if (cfg.apiKey) { try { agents = await listAgents(cfg.apiKey); } catch (e) { agentsError = (e as Error).message; } }
+  const last = cfg.lastSync;
+  return (
+    <div className="card p-5 space-y-4" data-testid="phantom-card">
+      <div><p className="font-medium flex items-center gap-2 flex-wrap"><Plug size={16} className="text-brand" /> Phantombuster {cfg.apiKey ? <Badge tone={agentsError ? "amber" : "green"}>{agentsError ? "Verificar chave" : "Conectado"}</Badge> : <Badge>Desconectado</Badge>}</p>
+        <p className="text-sm text-muted mt-1">Os perfis que os Phantoms encontram (Instagram, Google Maps, LinkedIn) entram sozinhos no CRM, sem duplicar. Nenhuma mensagem é enviada: a equipe aborda pela Prospecção ou pelo Pipeline.</p></div>
+      {agentsError && <p className="rounded-xl bg-amber-500/10 p-3 text-sm">{agentsError}</p>}
+      {last && <p className={cn("rounded-xl p-3 text-sm", last.error ? "bg-red-500/10 text-red-600" : "bg-surface-2")}>Última importação ({last.via === "webhook" ? "automática" : "manual"}{last.agent ? ` · ${last.agent}` : ""}) em {fmtDateTime(last.at)}: {last.error ? last.error : <><b>{last.created ?? 0}</b> novos, {last.updated ?? 0} já existiam, {last.skipped ?? 0} ignorados (sem nome, repetidos ou sem contato).</>}</p>}
+
+      <ActionForm action={savePhantomConfig} success="Phantombuster salvo." className="grid sm:grid-cols-2 gap-4">
+        <Field label="Chave da API" hint={cfg.apiKey ? `Atual: ${maskKey(cfg.apiKey)}. Deixe em branco para manter.` : "No Phantombuster: Workspace settings → API keys → Add API key."} className="sm:col-span-2"><input name="apiKey" type="password" className="input font-mono" autoComplete="off" placeholder={cfg.apiKey ? "••••••••" : "Cole a chave aqui"} /></Field>
+        <Field label="Para onde vão os contatos"><select name="destination" className="input" defaultValue={cfg.destination}><option value="prospeccao">Prospecção (coluna Encontrada), recomendado</option><option value="pipeline">Pipeline (primeira etapa, só com WhatsApp ou e-mail)</option></select></Field>
+        <Field label="Responsável pelos contatos"><select name="ownerId" className="input" defaultValue={cfg.ownerId ?? ""}><option value="">Eu</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+        <Field label="Segmento padrão" hint="Usado quando o Phantom não traz a categoria do perfil." className="sm:col-span-2"><input name="segment" className="input" defaultValue={cfg.segment} /></Field>
+        <div className="sm:col-span-2 flex justify-end"><SubmitButton>{cfg.apiKey ? "Salvar" : "Conectar Phantombuster"}</SubmitButton></div>
+      </ActionForm>
+
+      <div className="border-t border-line pt-4 space-y-3">
+        <div><p className="font-medium text-sm">Automático: webhook</p><p className="text-xs text-muted">No Phantom: <b>Settings → Advanced Notification Settings → Webhook</b>, cole o endereço abaixo. A cada execução terminada, os resultados entram no CRM.</p></div>
+        <CopyField label="Endereço do webhook" path={`/api/phantombuster/webhook?chave=${cfg.webhookSecret}`} hint="Contém uma chave. Se vazar, troque-a e atualize os Phantoms." />
+        <ActionButton action={rotatePhantomSecret} confirm="Trocar a chave? O endereço antigo para de funcionar nos Phantoms." success="Chave trocada." className="btn-ghost btn-sm"><RefreshCw size={14} />Trocar chave</ActionButton>
+      </div>
+
+      {cfg.apiKey && !agentsError && <div className="border-t border-line pt-4 space-y-3">
+        <div><p className="font-medium text-sm">Manual: escolher Phantoms e sincronizar</p><p className="text-xs text-muted">Busca todos os resultados já coletados pelos Phantoms marcados. Pode repetir sem medo: quem já está no CRM não é duplicado.</p></div>
+        {agents.length ? <ActionForm action={savePhantomAgents} success="Phantoms salvos." className="space-y-2">
+          <ul className="space-y-1">{agents.map((a) => <li key={a.id}><label className="flex items-center gap-2 text-sm"><input type="checkbox" name="agent" value={a.id} defaultChecked={cfg.agentIds.includes(a.id)} /><span className="font-medium">{a.name}</span><span className="text-xs text-muted">{a.script ?? ""}{a.lastEndedAt ? ` · última execução ${fmtDate(a.lastEndedAt)}` : ""}</span></label></li>)}</ul>
+          <SubmitButton className="btn-secondary btn-sm">Salvar seleção</SubmitButton>
+        </ActionForm> : <p className="text-sm text-muted">Nenhum Phantom nesta conta ainda.</p>}
+        <div className="flex flex-wrap gap-2">
+          {cfg.agentIds.length > 0 && <ActionButton action={syncPhantomNow} success="Sincronização concluída." className="btn-primary btn-sm"><RefreshCw size={14} />Sincronizar agora</ActionButton>}
+          <ActionButton action={disconnectPhantom} confirm="Desconectar o Phantombuster? Os contatos já importados continuam no CRM." success="Phantombuster desconectado.">Desconectar</ActionButton>
+        </div>
+      </div>}
     </div>
   );
 }
