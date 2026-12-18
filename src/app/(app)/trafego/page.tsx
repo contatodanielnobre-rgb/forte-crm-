@@ -43,7 +43,7 @@ export default async function TrafegoPage({ searchParams }: { searchParams: Prom
   const user = await requirePage("ads.view");
   const sp = await searchParams;
   const days = PERIODS.find((p) => p.d === Number(sp.dias))?.d ?? 7;
-  const header = <PageHeader title="Central de Inteligência de Tráfego" subtitle="Investimento, resultados, vendas e retorno das campanhas, ao vivo. Somente leitura — nada é alterado nas contas de anúncios." />;
+  const header = <PageHeader title="Central de Inteligência de Tráfego" subtitle="Investimento, resultados, vendas e retorno das campanhas, ao vivo. Somente leitura — nada é alterado nas contas de anúncios." actions={<Link href="/trafego/criativos" className="btn-secondary">Criativos</Link>} />;
 
   if (!metaAdsConfigured()) {
     return <div>{header}<Platforms items={platforms({ configured: false, accounts: 0, error: false })} />
