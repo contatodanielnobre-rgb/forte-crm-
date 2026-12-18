@@ -38,7 +38,7 @@ const SCREENS=[];
 function screenLines(key,d){
  const now=Date.now(),late=d.tasks.filter(t=>t.dueAt&&new Date(t.dueAt).getTime()<now).length;
  switch(key){
-  case 'meta':{const a=d.ads;if(!a)return['Sem acesso'];if(a.state==='off')return['Desconectado','Conecte a Meta no','Tráfego Pago'];if(a.state==='error')return['Erro na Meta','Token recusado','ou expirado'];
+  case 'meta':{const a=d.ads;if(!a)return['Sem acesso'];if(a.state==='off')return['Desconectado','Conecte a Meta no','Tráfego Pago'];if(a.state==='error')return['Meta indisponível','confira em','Tráfego Pago'];
    const on=a.rows.filter(r=>r.spend>0),tot=on.reduce((n,r)=>n+r.spend,0);return[fmtMoney(tot),'investidos em 7 dias',`${plural(on.length,'conta','contas')} com gasto`,...on.slice(0,2).map(r=>`${r.name}: ${fmtMoney(r.spend)}`)]}
   case 'clientes':{const ob=d.clients.filter(c=>c.status==='ONBOARDING').length;return[plural(d.clients.length,'cliente','clientes'),'ativos no CRM',`${ob} em onboarding`]}
   case 'leads':{const tot=d.leads.reduce((n,l)=>n+l.n,0);return[plural(tot,'lead','leads'),'no pipeline',...d.leads.filter(l=>l.n).slice(0,3).map(l=>`${l.stage}: ${l.n}`)]}
@@ -166,7 +166,7 @@ function queues(d){
  q.pros=[...(fp?[I(`${plural(fp,'empresa encontrada','empresas encontradas')} para abordar`,null,'pros')]:[]),...(ab?[I(`${plural(ab,'empresa em conversa','empresas em conversa')}`,null,'pros')]:[]),
    ...d.leads.filter(l=>l.n).map(l=>I(`Pipeline · ${l.stage}: ${plural(l.n,'lead','leads')}`,null,l.stage.match(/reuni/i)?'recep':'pros'))];
  const ads=d.ads,num=n=>n.toLocaleString('pt-BR');
- const metaItems=!ads?[]:ads.state==='off'?[I('Meta Ads não conectado',null,'traf')]:ads.state==='error'?[I('Meta Ads: token recusado ou expirado — gere um novo',null,'traf')]:
+ const metaItems=!ads?[]:ads.state==='off'?[I('Meta Ads não conectado',null,'traf')]:ads.state==='error'?[I('Meta Ads indisponível agora — confira em Tráfego Pago',null,'traf')]:
    ads.rows.filter(r=>r.spend>0).map((r,i)=>I(`Meta · 7 dias: ${fmtMoney(r.spend)} · ${r.messages?plural(r.messages,'conversa','conversas'):r.leads?plural(r.leads,'cadastro','cadastros'):num(r.clicks)+' cliques'}${(r.messages||r.leads)?' · '+fmtMoney(r.spend/(r.messages||r.leads))+' cada':''}`,r.name,i%2?'dados':'traf'));
  q.traf=[...metaItems,...d.clients.map((c,i)=>I(`${c.status==='ONBOARDING'?'Onboarding':'Acompanhando'} · ${c.service||'serviço a definir'}`,c.name,i%2?'dados':'traf'))];
  q.soc=d.approvals.map((a,i)=>I(`${a.status==='AJUSTES'?'Ajustes pedidos':'Aguardando o cliente'}: “${a.title}”`,a.client,i%2?'studio':'soc'));
