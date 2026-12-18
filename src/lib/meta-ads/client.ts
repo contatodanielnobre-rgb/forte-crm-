@@ -2,6 +2,7 @@
    Token: META_ADS_ACCESS_TOKEN — token de Usuário do Sistema da BM da agência com a permissão ads_read
    e acesso às contas dos clientes. Ele fica só no servidor e nunca vai para o navegador. */
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { buildInsights, EMPTY, pickResultKind, actionValue, ranges, type ActionRow, type CampaignRow, type Metrics, type ResultKind } from "./insights";
 
 const VERSION = process.env.META_ADS_API_VERSION || process.env.WHATSAPP_API_VERSION || "v25.0";
@@ -131,3 +132,19 @@ export async function accountReport(accountId: string, days: number): Promise<Ac
     fetchedAt: new Date().toISOString(),
   };
 }
+
+export interface AdsWeekRow { id: string; name: string; status: number; spend: number; clicks: number; impressions: number; leads: number; messages: number }
+
+/** Resumo dos últimos 7 dias de todas as contas numa consulta só (Escritório virtual). Guardado por 15 min no servidor. */
+export const adsWeekSummary = unstable_cache(async (): Promise<AdsWeekRow[]> => {
+  type Row = { account_id: string; name: string; account_status: number; insights?: { data?: { spend?: string; inline_link_clicks?: string; impressions?: string; actions?: ActionRow[] }[] } };
+  const rows = await graph<Row>("me/adaccounts", { fields: "account_id,name,account_status,insights.date_preset(last_7d){spend,inline_link_clicks,impressions,actions}", limit: "100" });
+  return rows.map((a) => {
+    const i = a.insights?.data?.[0];
+    return {
+      id: a.account_id, name: a.name, status: a.account_status,
+      spend: Number(i?.spend) || 0, clicks: Number(i?.inline_link_clicks) || 0, impressions: Number(i?.impressions) || 0,
+      leads: actionValue(i?.actions, "lead") ?? 0, messages: actionValue(i?.actions, "message") ?? 0,
+    };
+  }).sort((x, y) => y.spend - x.spend);
+}, ["meta-ads-week-summary"], { revalidate: 900 });

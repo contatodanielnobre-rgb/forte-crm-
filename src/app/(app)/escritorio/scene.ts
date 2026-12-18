@@ -30,14 +30,27 @@ function tex(w,h,f){const c=document.createElement('canvas');c.width=w;c.height=
 function plane(w,h,t,x,y,z,ry=0,glow=true){const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:t,toneMapped:false}));m.position.set(x,y,z);m.rotation.y=ry;S.add(m);return m}
 const rnd=(a,b)=>a+Math.random()*(b-a);
 
-/* ---------- screens ---------- */
-function scr(kind,title){return tex(256,160,(g,w,h)=>{g.fillStyle='#0d1117';g.fillRect(0,0,w,h);g.fillStyle='#D91E3A';g.fillRect(0,0,w,18);g.fillStyle='#fff';g.font='bold 12px Inter,sans-serif';g.fillText(title||'',8,13);
- if(kind==='bars'){for(let i=0;i<9;i++){const v=rnd(.2,.95);g.fillStyle=i==6?'#D91E3A':'#3B82F6';g.fillRect(14+i*26,h-14-v*110,16,v*110)}}
- else if(kind==='line'){g.strokeStyle='#10B981';g.lineWidth=3;g.beginPath();let y=120;for(let i=0;i<12;i++){y=Math.max(30,Math.min(140,y-rnd(-12,20)));i?g.lineTo(10+i*21,y):g.moveTo(10,y)}g.stroke();g.fillStyle='#fff';g.font='bold 22px Inter';g.fillText('ROAS 4,2',140,50)}
- else if(kind==='text'){g.fillStyle='#cfd6e0';for(let i=0;i<9;i++){g.fillRect(12,30+i*14,rnd(90,220),5)}g.fillStyle='#F59E0B';g.fillRect(12,30,60,5)}
- else if(kind==='crm'){const cols=['#3B82F6','#F59E0B','#10B981','#D91E3A'];for(let c=0;c<4;c++)for(let r=0;r<1+((c*7)%4);r++){g.fillStyle=cols[c];g.fillRect(10+c*62,28+r*30,54,24)}}
- else if(kind==='insta'){for(let i=0;i<9;i++){g.fillStyle=['#D91E3A','#f1f1ee','#3B82F6','#F59E0B','#10B981'][i%5];g.fillRect(40+(i%3)*60,26+Math.floor(i/3)*44,54,40)}}
-})}
+/* ---------- screens: só dados reais do CRM ---------- */
+function scr(title,lines){return tex(256,160,(g,w,h)=>{g.fillStyle='#0d1117';g.fillRect(0,0,w,h);g.fillStyle='#D91E3A';g.fillRect(0,0,w,20);g.fillStyle='#fff';g.font='bold 13px Inter,sans-serif';g.fillText(String(title||''),8,15);
+ const [big,...rest]=lines.length?lines:['—'];g.font='bold 26px Inter,sans-serif';g.fillText(String(big).slice(0,16),10,56);
+ g.fillStyle='#cfd6e0';g.font='500 14px Inter,sans-serif';rest.slice(0,5).forEach((t,i)=>g.fillText(String(t).slice(0,30),10,84+i*18))})}
+const SCREENS=[];
+function screenLines(key,d){
+ const now=Date.now(),late=d.tasks.filter(t=>t.dueAt&&new Date(t.dueAt).getTime()<now).length;
+ switch(key){
+  case 'meta':{const a=d.ads;if(!a)return['Sem acesso'];if(a.state==='off')return['Desconectado','Conecte a Meta no','Tráfego Pago'];if(a.state==='error')return['Erro na Meta','Token recusado','ou expirado'];
+   const on=a.rows.filter(r=>r.spend>0),tot=on.reduce((n,r)=>n+r.spend,0);return[fmtMoney(tot),'investidos em 7 dias',`${plural(on.length,'conta','contas')} com gasto`,...on.slice(0,2).map(r=>`${r.name}: ${fmtMoney(r.spend)}`)]}
+  case 'clientes':{const ob=d.clients.filter(c=>c.status==='ONBOARDING').length;return[plural(d.clients.length,'cliente','clientes'),'ativos no CRM',`${ob} em onboarding`]}
+  case 'leads':{const tot=d.leads.reduce((n,l)=>n+l.n,0);return[plural(tot,'lead','leads'),'no pipeline',...d.leads.filter(l=>l.n).slice(0,3).map(l=>`${l.stage}: ${l.n}`)]}
+  case 'agenda':{const a=d.appointments;return a.length?[plural(a.length,'reunião','reuniões'),'nos próximos 7 dias',...a.slice(0,2).map(x=>`${fmtShort(x.startAt)} ${x.title}`)]:['Agenda livre','nenhuma reunião','nos próximos 7 dias']}
+  case 'equipe':return[plural(d.tasks.length,'tarefa','tarefas'),'em aberto',late?`${late} atrasada${late>1?'s':''}`:'nenhuma atrasada']
+  case 'aprov':{const aj=d.approvals.filter(a=>a.status==='AJUSTES').length;return[plural(d.approvals.length,'post','posts'),'aguardando cliente',`${aj} com ajustes`]}
+  case 'pros':{const by=k=>d.prospects.filter(p=>k.includes(p.status)).reduce((n,p)=>n+p.n,0);return[`${by(['ENCONTRADA'])} para abordar`,`${by(['ABORDADA','INTERESSADA'])} em conversa`]}
+  case 'fin':{if(d.installments===null)return['Sem acesso'];const at=d.installments.filter(p=>p.status==='ATRASADO');return[plural(d.installments.length,'parcela','parcelas'),'em 15 dias ou atrasadas',at.length?`${at.length} atrasada${at.length>1?'s':''}: ${fmtMoney(at.reduce((n,p)=>n+p.amount,0))}`:'nenhuma atrasada']}
+  case 'crm':{const tot=d.leads.reduce((n,l)=>n+l.n,0);return[`${d.clients.length} clientes`,`${tot} leads no pipeline`,`${d.tasks.length} tarefas abertas`]}
+ }
+ return['—']}
+function paintScreens(d){for(const sc of SCREENS){const old=sc.mesh.material.map;sc.mesh.material.map=scr(sc.title,screenLines(sc.key,d));sc.mesh.material.needsUpdate=true;old?.dispose?.()}}
 
 /* ---------- building ---------- */
 const FW=26,FD=18;
@@ -55,10 +68,11 @@ for(const x of [-9,3.5])box(2.6,1.3,.05,0x9fc7e6,x,1.3,-FD/2+.02,S,{roughness:.2
 const logoT=tex(512,192,(g,w,h)=>{g.fillStyle='#0a0a0c';g.fillRect(0,0,w,h);g.fillStyle='#D91E3A';g.fillRect(24,36,120,120);g.fillStyle='#fff';g.font='800 100px Archivo,sans-serif';g.fillText('F',50,135);g.font='800 64px Archivo,sans-serif';g.fillText('FORTE',168,110);g.fillStyle='#bbb';g.font='600 26px Inter,sans-serif';g.fillText('COMPANY · NATAL/RN',170,150)});
 plane(4,1.5,logoT,-FW/2+.02,1.9,5,Math.PI/2);
 // client wall
-const clientWall=(data.clients.length?data.clients:[{name:'Sem clientes ativos',service:null,status:''}]).slice(0,4);
+const clientWall=(data.clients.length?data.clients:[{name:'Sem clientes ativos',service:null,status:''}]).slice(0,8);
 const wallCols=['#D91E3A','#10B981','#3B82F6','#F59E0B'];
-clientWall.forEach((c,i)=>plane(1.6,1.05,tex(256,168,(g,w,h)=>{const col=wallCols[i%4];g.fillStyle='#111';g.fillRect(0,0,w,h);g.fillStyle=col;g.fillRect(0,0,w,10);g.fillStyle='#fff';g.font='800 30px Archivo,sans-serif';g.fillText(String(c.name).slice(0,14),14,60);g.fillStyle='#aaa';g.font='500 18px Inter,sans-serif';g.fillText(String(c.service||'Serviço a definir').slice(0,22),14,92);g.fillStyle=col;for(let k=0;k<7;k++){const v=rnd(10,40);g.fillRect(14+k*20,h-14-v,12,v)}}),-FW/2+.02,1.8,-2.2+i*1.75,Math.PI/2));
-plane(5.5,.35,tex(512,40,(g)=>{g.fillStyle='#0a0a0c';g.fillRect(0,0,512,40);g.fillStyle='#fff';g.font='700 24px Inter';g.fillText('CLIENTES ATIVOS',12,29)}),-FW/2+.02,2.75,.5,Math.PI/2);
+// até 8 clientes: 2 linhas × 4 colunas, só com nome e serviço reais
+clientWall.forEach((c,i)=>plane(1.6,.9,tex(256,144,(g,w,h)=>{const col=wallCols[i%4];g.fillStyle='#111';g.fillRect(0,0,w,h);g.fillStyle=col;g.fillRect(0,0,w,10);g.fillStyle='#fff';g.font='800 28px Archivo,sans-serif';g.fillText(String(c.name).slice(0,15),14,62);g.fillStyle='#aaa';g.font='500 18px Inter,sans-serif';g.fillText(String(c.service||'Serviço a definir').slice(0,22),14,96);if(c.status==='ONBOARDING'){g.fillStyle=col;g.font='700 15px Inter,sans-serif';g.fillText('ONBOARDING',14,126)}}),-FW/2+.02,i<4?2.25:1.25,-2.2+(i%4)*1.75,Math.PI/2));
+plane(5.5,.35,tex(512,40,(g)=>{g.fillStyle='#0a0a0c';g.fillRect(0,0,512,40);g.fillStyle='#fff';g.font='700 24px Inter';g.fillText('CLIENTES ATIVOS',12,29)}),-FW/2+.02,2.95,.5,Math.PI/2);
 
 // glass helpers
 const glass=mat(0xbfe3ff,{transparent:true,opacity:.22,roughness:.1,depthWrite:false});
@@ -67,7 +81,7 @@ function gwall(w,d,x,z){const m=box(w,2.4,d,glass,x,0,z);m.castShadow=false;box(
 function desk(x,z,ry,scrKind,title,c=0xf4f4f2){const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;S.add(g);
  box(1.5,.06,.75,c,0,.72,0,g);for(const sx of[-.7,.7])box(.05,.72,.7,0x2a2a30,sx,0,0,g);
  box(.08,.3,.08,0x222,0,.78,-.22,g);const mon=box(.9,.5,.04,0x111,0,1.05,-.22,g);
- const s=new THREE.Mesh(new THREE.PlaneGeometry(.84,.44),new THREE.MeshBasicMaterial({map:scr(scrKind,title),toneMapped:false}));s.position.set(0,1.3,-.195);g.add(s);
+ const s=new THREE.Mesh(new THREE.PlaneGeometry(.84,.44),new THREE.MeshBasicMaterial({map:scr(title,screenLines(scrKind,data)),toneMapped:false}));s.position.set(0,1.3,-.195);g.add(s);SCREENS.push({mesh:s,key:scrKind,title});
  box(.4,.02,.14,0x333,0,.78,.08,g);
  const ch=new THREE.Group();ch.position.set(0,0,.65);g.add(ch);cyl(.04,.04,.42,0x222,0,0,0,8,ch);box(.5,.08,.5,0x1d1d22,0,.42,0,ch);box(.5,.55,.07,0x1d1d22,0,.5,.24,ch);
  return g}
@@ -106,8 +120,8 @@ const recL=new THREE.Mesh(new THREE.SphereGeometry(.06,8,8),new THREE.MeshBasicM
 
 // Núcleo de tráfego & dados (centro)
 rug(9.4,5.6,0x2c3a44,1.4,1.1);
-const deskDefs=[[-1.5,-.2,'line','Meta Ads'],[.5,-.2,'bars','Clientes ativos'],[2.5,-.2,'crm','Leads CRM'],[4.5,-.2,'line','Agenda'],
- [-1.5,2.6,'text','Equipe'],[.5,2.6,'insta','Aprovações'],[2.5,2.6,'text','Prospecção'],[4.5,2.6,'bars','Financeiro']];
+const deskDefs=[[-1.5,-.2,'meta','Meta Ads'],[.5,-.2,'clientes','Clientes ativos'],[2.5,-.2,'leads','Leads CRM'],[4.5,-.2,'agenda','Agenda'],
+ [-1.5,2.6,'equipe','Equipe'],[.5,2.6,'aprov','Aprovações'],[2.5,2.6,'pros','Prospecção'],[4.5,2.6,'fin','Financeiro']];
 deskDefs.forEach(d=>desk(d[0],d[1],0,d[2],d[3]));
 
 // Criação / quadro
@@ -135,6 +149,8 @@ const ST={
 meetSeats.forEach((s,i)=>ST['m'+i]=P(s[0],s[1]+(s[2]?-.05:.05),s[2],-2.4));
 const SEAT=new Set(['ops','traf','dados','rel','rot','soc','pros','fin','dir']);
 const I=(text,client,st)=>({text,client:client||'Interno',st});
+const isLate=t=>!!t.dueAt&&new Date(t.dueAt).getTime()<Date.now();
+const byLate=(a,b)=>Number(isLate(b))-Number(isLate(a));
 
 /** Fila de cada agente, montada só com dados reais do CRM. */
 function queues(d){
@@ -143,26 +159,29 @@ function queues(d){
  const DEPT_OF={'Operações':'ops','Prospecção':'pros','Tráfego':'traf','Social Media':'soc','Financeiro':'fin','Agenda':'agenda'};
  const cl={};for(const c of d.claude||[]){const dep=DEPT_OF[c.category.replace(/^Claude ·\s*/,'')]||'ops';(cl[dep]=cl[dep]||[]).push(I(`${c.status==='CONCLUIDA'?'Feito':'Aguarda você'}: ${c.title}`,null,null))}
  const isClaude=t=>String(t.category||'').startsWith('Claude ·');
- q.ops=[...d.tasks.filter(t=>!isClaude(t)).map(t=>I(`Acompanhando: ${t.title}${t.assigneeId?' ('+(userName(t.assigneeId)||'equipe')+')':''}`,t.client,'ops')),
+ q.ops=[...d.tasks.filter(t=>!isClaude(t)).sort(byLate).map(t=>I(`${isLate(t)?'Atrasada':'Acompanhando'}: ${t.title}${t.assigneeId?' ('+(userName(t.assigneeId)||'equipe')+')':''}`,t.client,'ops')),
    ...d.journey.map(j=>I(`Jornada: ${plural(j.pending,'etapa pendente','etapas pendentes')}${j.next?' · próxima: '+(JKEY[j.next]||j.next):''}`,j.client,'mural')),
    ...d.contracts.map(c=>I(`Contrato ${c.status==='ENVIADO'?'enviado, aguardando assinatura':'pendente de envio'}`,c.client,'dir'))];
  const fp=d.prospects.reduce((a,p)=>a+(p.status==='ENCONTRADA'?p.n:0),0),ab=d.prospects.reduce((a,p)=>a+(p.status==='ABORDADA'||p.status==='INTERESSADA'?p.n:0),0);
  q.pros=[...(fp?[I(`${plural(fp,'empresa encontrada','empresas encontradas')} para abordar`,null,'pros')]:[]),...(ab?[I(`${plural(ab,'empresa em conversa','empresas em conversa')}`,null,'pros')]:[]),
    ...d.leads.filter(l=>l.n).map(l=>I(`Pipeline · ${l.stage}: ${plural(l.n,'lead','leads')}`,null,l.stage.match(/reuni/i)?'recep':'pros'))];
- q.traf=d.clients.map((c,i)=>I(`${c.status==='ONBOARDING'?'Onboarding':'Acompanhando'} · ${c.service||'serviço a definir'}`,c.name,i%2?'dados':'traf'));
+ const ads=d.ads,num=n=>n.toLocaleString('pt-BR');
+ const metaItems=!ads?[]:ads.state==='off'?[I('Meta Ads não conectado',null,'traf')]:ads.state==='error'?[I('Meta Ads: token recusado ou expirado — gere um novo',null,'traf')]:
+   ads.rows.filter(r=>r.spend>0).map((r,i)=>I(`Meta · 7 dias: ${fmtMoney(r.spend)} · ${r.messages?plural(r.messages,'conversa','conversas'):r.leads?plural(r.leads,'cadastro','cadastros'):num(r.clicks)+' cliques'}${(r.messages||r.leads)?' · '+fmtMoney(r.spend/(r.messages||r.leads))+' cada':''}`,r.name,i%2?'dados':'traf'));
+ q.traf=[...metaItems,...d.clients.map((c,i)=>I(`${c.status==='ONBOARDING'?'Onboarding':'Acompanhando'} · ${c.service||'serviço a definir'}`,c.name,i%2?'dados':'traf'))];
  q.soc=d.approvals.map((a,i)=>I(`${a.status==='AJUSTES'?'Ajustes pedidos':'Aguardando o cliente'}: “${a.title}”`,a.client,i%2?'studio':'soc'));
  q.fin=d.installments===null?[I('Sem acesso ao financeiro neste perfil',null,'fin')]:[
    ...d.installments.map(p=>I(`Parcela ${p.status==='ATRASADO'?'atrasada':'a vencer'} ${fmtMoney(p.amount)} · ${fmtShort(p.dueDate).slice(0,5)}`,p.client,'fin')),
    ...d.contracts.map(c=>I(`Contrato ${c.status.toLowerCase()} no financeiro`,c.client,'fin'))];
  q.agenda=d.appointments.map((a,i)=>I(`${fmtShort(a.startAt)} · ${a.title}${a.owner?' · '+a.owner:''}`,a.client,'m'+(1+i%3)));
  for(const k of Object.keys(cl))q[k]=[...cl[k],...(q[k]||[])];
- for(const u of d.users)q['u:'+u.id]=d.tasks.filter(t=>t.assigneeId===u.id).map(t=>I(t.title+(t.dueAt?` · até ${fmtShort(t.dueAt).slice(0,5)}`:''),t.client,null));
+ for(const u of d.users)q['u:'+u.id]=d.tasks.filter(t=>t.assigneeId===u.id).sort(byLate).map(t=>I((isLate(t)?'Atrasada: ':'')+t.title+(t.dueAt?` · até ${fmtShort(t.dueAt).slice(0,5)}`:''),t.client,null));
  return q}
 
 const DEPTS=[
  {id:'ops',n:'Head de Operações',r:'IA · tarefas, jornada e contratos',c:'#D91E3A',home:'ops',idle:'cafe1'},
  {id:'pros',n:'Prospecção',r:'IA · prospecção e pipeline',c:'#38BDF8',home:'pros',idle:'recep'},
- {id:'traf',n:'Tráfego & Clientes',r:'IA · clientes ativos',c:'#3B82F6',home:'traf',idle:'cafe2'},
+ {id:'traf',n:'Tráfego & Clientes',r:'IA · Meta Ads e clientes ativos',c:'#3B82F6',home:'traf',idle:'cafe2'},
  {id:'soc',n:'Social Media',r:'IA · aprovações de conteúdo',c:'#E879F9',home:'soc',idle:'quadro'},
  {id:'fin',n:'Financeiro',r:'IA · parcelas e contratos',c:'#A3E635',home:'fin',idle:'cafe1'},
  {id:'agenda',n:'Agenda',r:'IA · reuniões dos próximos 7 dias',c:'#F59E0B',home:'rel',idle:'sofa'},
@@ -224,7 +243,7 @@ function nextTask(a){if(!a.items.length){a.task=null;const st=taken(a,a.idle)?a.
  let st=a.human?a.home:(a.task.st||a.home);if(taken(a,st)){if(String(st).startsWith('m'))st='m'+[0,1,2,3,4,5,6,7].find(i=>!taken(a,'m'+i));else st=a.home}
  if(st===a.at||a.human){a.until=performance.now()+(a.human?9000:rnd(10000,16000));showBub(a)}else go(a,st);renderList()}
 let bubA=null,bubT=0;function showBub(a){if(!a.task)return;bubA=a;bubT=performance.now()+4200}
-function update(d){data=d;const q=queues(d);AG.forEach(a=>{const old=a.task?.text;a.items=q[a.id]||[];const k=a.items.findIndex(i=>i.text===old);a.k=k>=0?k-1:-1;if(k<0){a.until=0}});renderFilter();renderList();renderFeed()}
+function update(d){data=d;paintScreens(d);const q=queues(d);AG.forEach(a=>{const old=a.task?.text;a.items=q[a.id]||[];const k=a.items.findIndex(i=>i.text===old);a.k=k>=0?k-1:-1;if(k<0){a.until=0}});renderFilter();renderList();renderFeed()}
 const tmp=new THREE.Vector3();
 function step(a,dt,now){const g=a.g;
  if(a.state==='walk'){const p=a.path[0];if(!p){a.state='work';a.at=a.dest;a.dest=null;g.rotation.y=ST[a.at].ry;a.until=now+rnd(10000,16000);showBub(a);renderList();return}
@@ -269,7 +288,12 @@ function frame(now){if(!alive)return;const dt=Math.min(.05,(now-last)/1000);last
  placeCam();R.render(S,cam);
  const w=stage.clientWidth,h=stage.clientHeight;
  const put=(el,g,y)=>{tmp.set(g.position.x,y,g.position.z).project(cam);el.style.left=((tmp.x+1)/2*w)+'px';el.style.top=((1-tmp.y)/2*h)+'px'};
- AG.forEach(a=>{put(a.lb,a.g,1.7);a.lb.style.zIndex=String(Math.round((1-tmp.z)*1000))});
+ // etiquetas: posição na tela e, se encostarem em outra, sobem até ficar livres
+ const placed=[];
+ AG.map(a=>{tmp.set(a.g.position.x,1.7,a.g.position.z).project(cam);return{a,x:(tmp.x+1)/2*w,y:(1-tmp.y)/2*h,z:tmp.z,wd:a.lb.offsetWidth||90,ht:a.lb.offsetHeight||20}})
+  .sort((p,q)=>q.y-p.y)
+  .forEach(p=>{let y=p.y;for(let n=0;n<12;n++){const hit=placed.find(o=>Math.abs(o.x-p.x)<(o.wd+p.wd)/2+4&&Math.abs(o.y-y)<(o.ht+p.ht)/2+2);if(!hit)break;y=hit.y-(hit.ht+p.ht)/2-3}
+   placed.push({...p,y});p.a.lb.style.left=p.x+'px';p.a.lb.style.top=y+'px';p.a.lb.style.zIndex=String(Math.round((1-p.z)*1000))});
  const ba=sel||((now<bubT)?bubA:null);if(ba&&ba.task){bub.hidden=false;bub.textContent=ba.task.text;put(bub,ba.g,2.25);bub.style.zIndex='5000'}else bub.hidden=true;
  raf=requestAnimationFrame(frame)}
 const tick=setInterval(()=>renderList(),5000);

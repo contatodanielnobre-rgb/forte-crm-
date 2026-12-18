@@ -2,6 +2,7 @@ import { db } from "@/db";
 import { sql } from "drizzle-orm";
 import { can } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/auth";
+import { adsWeekSummary, metaAdsConfigured, type AdsWeekRow } from "@/lib/meta-ads/client";
 
 /** Dados reais do CRM que alimentam o escritório virtual (uma consulta só). */
 export type OfficeData = {
@@ -18,6 +19,8 @@ export type OfficeData = {
   prospects: { status: string; n: number }[];
   leads: { stage: string; n: number }[];
   feed: { summary: string; at: string; user: string | null; entity: string }[];
+  /** Meta Ads, últimos 7 dias por conta. null = sem permissão para ver; off = não conectado; error = a Meta recusou. */
+  ads: { state: "ok"; rows: AdsWeekRow[] } | { state: "off" | "error"; rows: [] } | null;
   loadedAt: string;
 };
 
@@ -50,5 +53,10 @@ export async function loadOfficeData(user: SessionUser): Promise<OfficeData> {
     'feed', coalesce((select json_agg(x) from (select a.summary, a.created_at as at, u.name as user, a.entity from audit_logs a left join users u on u.id = a.user_id
         order by a.created_at desc limit 30) x), '[]')
   ) as r`)) as unknown as { r: Omit<OfficeData, "loadedAt"> }[];
-  return { ...rows[0].r, loadedAt: new Date().toISOString() };
+  let ads: OfficeData["ads"] = null;
+  if (can(user.role, "ads.view")) {
+    if (!metaAdsConfigured()) ads = { state: "off", rows: [] };
+    else try { ads = { state: "ok", rows: await adsWeekSummary() }; } catch { ads = { state: "error", rows: [] }; }
+  }
+  return { ...rows[0].r, ads, loadedAt: new Date().toISOString() };
 }
