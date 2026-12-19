@@ -16,7 +16,7 @@ Valores, prazos e limites marcados com **[definir]** dependem da operação real
 | Um concorrente faria igual? | Sim, no Básico e no Advance | O que diferencia (vendas e CRM) só aparece no Full e à parte |
 | O nome diz para quem é e o que entrega? | Não | "Básico / Advance / Full" fala de tamanho, não de resultado |
 
-**Meta após o redesenho: 9/10.** Só falta a 10ª parte: provas (casos por nicho), que vêm com o tempo.
+**Nota após o redesenho, com as decisões da Forte: 7/10.** Sobem valor, bônus, nome, diferenciação e urgência pelo prazo dos bônus. O risco é reduzido pela garantia "Tudo é Seu", mas sem garantia de resultado. Para chegar a 9 ou 10: casos documentados por nicho e garantias de processo (seção 5).
 
 ---
 
@@ -36,7 +36,7 @@ Toda objeção de quem já se decepcionou com agência, com a resposta da Forte:
 
 | Obstáculo (o que o cliente pensa) | Solução | Custo para a Forte |
 | --- | --- | --- |
-| "Vou gastar de novo e não vai vender" | Garantia (seção 5) | Baixo, se as condições forem bem feitas |
+| "Vou gastar de novo e não vai vender" | Raio-X da agência anterior + casos por nicho + relatório com vendas | Baixo |
 | "Chegam leads, mas meu time não fecha" | Diagnóstico do atendimento (cliente oculto) + roteiro de WhatsApp do nicho | Baixo, com modelo reaproveitável |
 | "A agência sumia" | Reunião semanal + grupo de suporte (já existe) | Já está no custo |
 | "Não sei para onde vai meu dinheiro" | Relatório com vendas + portal do cliente (o CRM já tem) | Já existe |
@@ -84,33 +84,37 @@ Na proposta, mostre: *"Valor dos bônus: R$ X. Para quem fecha nesta semana: inc
 
 ## 5. Garantias
 
-O cliente já foi queimado uma vez. Duas garantias, uma para cada medo:
+Decisão da Forte: **sem garantia de meta de leads.** O risco do cliente é reduzido com garantias sobre o que a Forte controla 100%: propriedade e processo.
 
-### Garantia "Tudo é Seu" (incondicional)
+### Garantia "Tudo é Seu" (incondicional, já é a prática da Forte)
 > "As contas de anúncio, a página, os criativos e a base de contatos são sua propriedade desde o primeiro dia. Se um dia você sair, leva tudo."
 
-Custo zero, e ataca uma queixa clássica contra agência. **[validar: confirmar que hoje as contas já ficam no nome do cliente.]**
+Custo zero e ataca uma queixa clássica contra agência ("saí e perdi minha conta de anúncio e meu histórico"). **Use em toda proposta e coloque no contrato.**
 
-### Garantia "90 Dias ou Mais 30 por Nossa Conta" (condicional)
-> "Definimos juntos no onboarding uma meta de **leads qualificados** para 90 dias. Se você cumprir a sua parte e a meta não for batida, trabalhamos o mês seguinte sem cobrar o fee."
+### Garantia de processo (opcional, a decidir)
+Promessas sobre a entrega, não sobre o resultado. A Forte só deve usar as que já cumpre hoje:
 
-**Condições do cliente** (escritas no contrato, simples de verificar no CRM):
-- verba mínima de anúncio de **[definir]** por mês, paga em dia
-- leads respondidos em até **[definir: ex. 15 min]** no horário comercial
-- presença em pelo menos **[definir: ex. 10 de 12]** reuniões semanais
-- aprovação de criativos em até **[definir: ex. 48 h]**
-
-**Por que leads e não vendas:** a venda depende do time do cliente, e prometer venda seria prometer o que a Forte não controla. A meta de leads é controlável. Já a parte de vendas é atacada com o cliente oculto e o roteiro.
-
-**Advocacia:** a meta é de leads para o escritório (B2B), mas os anúncios seguem o Provimento 205/2021 da OAB: conteúdo informativo, sem promessa de resultado ao cliente final e sem captação. **[validar com quem cuida do nicho.]**
-
-## 6. Escassez e urgência (só se for verdade)
-
-| Mecanismo | Como usar | Condição para ser honesto |
+| Garantia | Texto sugerido | Se falhar |
 | --- | --- | --- |
-| **Exclusividade por nicho e cidade** | "Atendemos 1 academia por região / 1 loja por cidade / 1 escritório por área do direito por cidade." | Só se a Forte realmente recusar o concorrente. É forte para negócio local, que não quer a agência ajudando o vizinho |
-| **Vagas por mês** | "Abrimos **[definir]** novos clientes por mês para manter a reunião semanal com qualidade." | Número real de capacidade da equipe |
-| **Bônus com prazo** | "Os 4 bônus valem para quem fecha em até 7 dias após a conversa estratégica." | Aplicar sempre; nunca "renovar" o prazo |
+| **Presença Semanal** | "Toda semana tem reunião. Se a Forte desmarcar e não remarcar na mesma semana, você ganha **[definir]**." | Desconto proporcional ou semana extra |
+| **No Ar em [definir] Dias** | "Campanhas no ar em até [definir] dias úteis após o briefing completo." | Desconto proporcional no primeiro fee |
+| **Resposta no Grupo** | "Respondemos no grupo em até [definir] horas úteis." | Registrar e compensar |
+
+O CRM já registra reuniões e etapas da jornada, então essas garantias são fáceis de comprovar.
+
+**Advocacia:** os anúncios seguem o Provimento 205/2021 da OAB, com conteúdo informativo, sem promessa de resultado ao cliente final e sem captação. **[validar com quem cuida do nicho.]**
+
+## 6. Urgência (só o que é verdade)
+
+Decisões da Forte: **sem exclusividade por nicho e cidade**, e a capacidade é de **7 ou mais clientes novos por mês**. Por isso **não use vagas nem exclusividade** como argumento: não seria verdade.
+
+O motivo para fechar agora vem só do **prazo dos bônus**:
+
+> "Os 4 bônus valem para quem fecha em até 7 dias após a conversa estratégica."
+
+Regras para ser honesto: aplicar sempre, registrar a data da conversa no CRM e nunca "renovar" o prazo para quem deixou passar.
+
+Alternativa sem escassez artificial: **o custo de esperar.** Na conversa, calcule com o cliente quanto ele perde por mês (exemplo: leads que chegam e não são respondidos × ticket médio). Esperar 30 dias custa esse valor.
 
 ## 7. Nomes (fórmula MAGIC)
 
@@ -131,8 +135,8 @@ Teste 2 ou 3 nomes por nicho nas conversas estratégicas e fique com o que gera 
 1. "Você já teve agência. O que aconteceu?" Deixe o cliente falar e anote as queixas.
 2. "O problema quase nunca é só o anúncio. É anúncio **e** atendimento." Mostre o funil leads → atendimentos → vendas.
 3. Apresente o **Atrair + Vender** com tudo que inclui, depois os 4 bônus com o valor de cada um.
-4. As 2 garantias.
-5. A escassez real (vagas ou exclusividade) e o prazo dos bônus.
+4. A garantia "Tudo é Seu" (e as de processo, se adotadas).
+5. O prazo dos bônus (7 dias) e o custo de esperar.
 6. Só então os planos menores, como alternativa.
 
 ## Equação de valor: antes × depois
@@ -140,16 +144,22 @@ Teste 2 ou 3 nomes por nicho nas conversas estratégicas e fique com o que gera 
 | Alavanca | Antes | Depois |
 | --- | --- | --- |
 | Resultado dos sonhos | "Tráfego e social" | Matrículas, consultas e carros vendidos, medidos no relatório |
-| Probabilidade percebida | Igual à agência anterior | Raio-X da agência anterior, cliente oculto, garantia condicional, casos por nicho |
+| Probabilidade percebida | Igual à agência anterior | Raio-X da agência anterior, cliente oculto, casos por nicho |
 | Tempo até o resultado | Indefinido | Reativação da base nas primeiras semanas, auditoria no onboarding |
 | Esforço e sacrifício | O cliente descobre sozinho o que falar com o lead | Roteiro pronto, treinamento e CRM |
-| Risco | Todo do cliente | Garantia "Tudo é Seu" + garantia de 90 dias |
+| Risco | Todo do cliente | Garantia "Tudo é Seu" + garantias de processo (se adotadas) |
 
-## Decisões pendentes (só a Forte pode tomar)
+## Decisões tomadas
+
+| Tema | Decisão |
+| --- | --- |
+| Garantia de meta de leads | Não oferecer |
+| Exclusividade por nicho e cidade | Não oferecer |
+| Capacidade | 7 ou mais clientes novos por mês: não usar vagas como escassez |
+| Contas, páginas e criativos | Já ficam no nome do cliente: garantia "Tudo é Seu" liberada |
+
+## Decisões ainda pendentes
 
 1. Valor avulso de cada bônus.
-2. Condições exatas da garantia de 90 dias e se a Forte topa o mês grátis.
-3. Exclusividade por nicho e cidade: a Forte aceita recusar concorrentes?
-4. Capacidade real de novos clientes por mês.
-5. Desconto no setup do CRM para o plano de topo.
-6. Hoje, as contas de anúncio já ficam no nome do cliente?
+2. Desconto no setup do CRM para o plano de topo.
+3. Quais garantias de processo usar (seção 5) e os prazos de cada uma.
