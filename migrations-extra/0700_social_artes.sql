@@ -4,6 +4,8 @@
 ALTER TABLE "social_items" ADD COLUMN IF NOT EXISTS "media" jsonb DEFAULT '[]'::jsonb NOT NULL;
 ALTER TABLE "social_items" ADD COLUMN IF NOT EXISTS "caption" text;
 ALTER TABLE "social_items" ADD COLUMN IF NOT EXISTS "title" text;
+-- tipo do conteúdo: REELS | CARROSSEL | POST
+ALTER TABLE "social_items" ADD COLUMN IF NOT EXISTS "kind" text DEFAULT 'POST' NOT NULL;
 ALTER TABLE "social_campaigns" ADD COLUMN IF NOT EXISTS "notice" text;
 ALTER TABLE "social_campaigns" ADD COLUMN IF NOT EXISTS "reviewer_name" text;
 ALTER TABLE "social_campaigns" ADD COLUMN IF NOT EXISTS "reviewer_contact" text;

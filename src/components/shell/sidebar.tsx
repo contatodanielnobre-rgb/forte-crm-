@@ -1,14 +1,16 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Wand2, CheckCheck, Handshake, ClipboardList, Crosshair, Paintbrush, PanelLeftClose, PanelLeftOpen, Building2, Network } from "lucide-react";
+import { LayoutDashboard, KanbanSquare, Users, Wallet, CalendarDays, Route, Video, BarChart3, Trophy, Settings, X, ShieldCheck, MessageCircle, ListChecks, Handshake, ClipboardList, Crosshair, Paintbrush, PanelLeftClose, PanelLeftOpen, Building2, Network } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { useUiPrefs } from "./ui-prefs-provider";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/db/schema";
 import { can, type Permission } from "@/lib/permissions";
-import { Megaphone, BadgeDollarSign, Clapperboard } from "lucide-react";
+import { Megaphone } from "lucide-react";
 
+/* Criador de Conteúdo, Tráfego Pago, Criativos e Aprovações saíram do menu (dez/2026): as telas continuam
+   no ar pelo endereço, e a aprovação de conteúdo dos clientes fica em Cliente Social Mídia. */
 export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; perm: Permission }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, perm: "dashboard.view" },
   { href: "/forte-os", label: "Forte OS", icon: Network, perm: "os.view" },
@@ -26,11 +28,7 @@ export const NAV: { href: string; label: string; icon: typeof LayoutDashboard; p
   { href: "/relatorios", label: "Relatórios", icon: BarChart3, perm: "reports.view" },
   { href: "/ranking", label: "Ranking de Vendas", icon: Trophy, perm: "ranking.view" },
   { href: "/sales-cop", label: "SALES COP AI", icon: ShieldCheck, perm: "salescop.view" },
-  { href: "/criador", label: "Criador de Conteúdo", icon: Wand2, perm: "creator.use" },
-  { href: "/trafego", label: "Tráfego Pago", icon: BadgeDollarSign, perm: "ads.view" },
-  { href: "/trafego/criativos", label: "Criativos", icon: Clapperboard, perm: "ads.view" },
   { href: "/social-midia", label: "Cliente Social Mídia", icon: Megaphone, perm: "approvals.manage" },
-  { href: "/aprovacoes", label: "Aprovações", icon: CheckCheck, perm: "approvals.manage" },
   { href: "/afiliados", label: "Afiliados", icon: Handshake, perm: "affiliates.view" },
   { href: "/configuracoes", label: "Configurações", icon: Settings, perm: "settings.manage" },
 ];

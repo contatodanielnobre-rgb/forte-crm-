@@ -523,6 +523,8 @@ export const socialItems = pgTable("social_items", {
   caption: text("caption"),
   /** título do post na página do cliente (ex.: "Lançamento · Quem indica, ganha") */
   title: text("title"),
+  /** tipo do conteúdo: REELS | CARROSSEL | POST */
+  kind: text("kind").notNull().default("POST"),
   decision: text("decision").notNull().default("PENDENTE"),
   comment: text("comment"),
   /** o pedido de alteração anterior, guardado quando a equipe corrige e manda de novo */

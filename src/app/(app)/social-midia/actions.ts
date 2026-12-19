@@ -5,7 +5,7 @@ import { db, t } from "@/db";
 import { requirePermission } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { createId } from "@/lib/id";
-import { CAPTION_MAX, cleanMedia, cleanUrl, CONTENT_MAX, NOTICE_MAX, STAGES, TITLE_MAX, WEEKS, type Stage } from "@/lib/social/shared";
+import { asKind, CAPTION_MAX, cleanMedia, cleanUrl, CONTENT_MAX, NOTICE_MAX, STAGES, TITLE_MAX, WEEKS, type Stage } from "@/lib/social/shared";
 
 const PERM = "approvals.manage" as const;
 const str = (fd: FormData, k: string, max = 300) => String(fd.get(k) ?? "").trim().slice(0, max);
@@ -36,6 +36,7 @@ export async function createSocialCampaign(fd: FormData): Promise<{ id?: string;
       await tx.insert(t.socialItems).values(STAGES.flatMap((stage) => WEEKS.map((week) => ({
         campaignId: id, stage, week,
         content: str(fd, `${stage}-${week}-content`, CONTENT_MAX) || null,
+        kind: asKind(fd.get(`${stage}-${week}-kind`)),
         driveUrl: stage === "ENTREGA" ? cleanUrl(fd.get(`${stage}-${week}-drive`)) : null,
       }))));
     });
@@ -60,6 +61,7 @@ export async function saveSocialItem(itemId: string, fd: FormData) {
   if (!item) throw new Error("Semana não encontrada.");
   const content = str(fd, "content", CONTENT_MAX) || null;
   const title = str(fd, "title", TITLE_MAX) || null;
+  const kind = asKind(fd.get("kind"));
   const rawDrive = str(fd, "driveUrl", 2000);
   const entrega = item.stage === "ENTREGA";
   const driveUrl = entrega ? cleanUrl(rawDrive) : null;
@@ -70,7 +72,7 @@ export async function saveSocialItem(itemId: string, fd: FormData) {
     || (caption ?? "") !== (item.caption ?? "") || (title ?? "") !== (item.title ?? "")
     || JSON.stringify(media.map((m) => m.path)) !== JSON.stringify((item.media ?? []).map((m) => m.path));
   await db.update(t.socialItems).set({
-    content, driveUrl, caption, media, title,
+    content, driveUrl, caption, media, title, kind,
     ...(changed && item.decision !== "PENDENTE" ? { decision: "PENDENTE", previousComment: item.comment ?? item.previousComment, comment: null, decidedAt: null } : {}),
   }).where(eq(t.socialItems.id, itemId));
   await audit(user.id, "update", "social_item", itemId, `Semana ${item.week} (${item.stage === "ROTEIRO" ? "roteiro" : "entrega"}) atualizada`);

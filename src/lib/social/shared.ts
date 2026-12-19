@@ -10,6 +10,17 @@ export const CONTENT_MAX = 6000;
 export const COMMENT_MAX = 1500;
 export const TOKEN_RE = /^[a-z0-9]{24,40}$/;
 
+export type Kind = "REELS" | "CARROSSEL" | "POST";
+export const KINDS: Kind[] = ["REELS", "CARROSSEL", "POST"];
+export const KIND_LABEL: Record<Kind, string> = { REELS: "Reels", CARROSSEL: "Carrossel", POST: "Post" };
+export const KIND_PLURAL: Record<Kind, string> = { REELS: "Reels", CARROSSEL: "Carrosséis", POST: "Posts" };
+export const asKind = (v: unknown): Kind => (KINDS.includes(v as Kind) ? (v as Kind) : "POST");
+export const kindCount = (k: Kind, n: number) => `${n} ${k === "REELS" ? (n === 1 ? "reels" : "reels") : k === "CARROSSEL" ? (n === 1 ? "carrossel" : "carrosséis") : n === 1 ? "post" : "posts"}`;
+
+/** chave do cliente nas telas: "id:<cliente do CRM>" ou "nome:<nome digitado>" */
+export const clientKey = (c: { clientId: string | null; clientName: string }) => (c.clientId ? `id:${c.clientId}` : `nome:${c.clientName}`);
+export const clientPath = (key: string) => `/social-midia/cliente/${encodeURIComponent(key)}`;
+
 export const CAPTION_MAX = 3000;
 export const TITLE_MAX = 120;
 export const NOTICE_MAX = 600;
@@ -75,11 +86,11 @@ export function whatsappText(stage: Stage, c: { clientName: string; name: string
 
 /* o que o navegador do cliente recebe */
 export interface PublicMedia { url: string; video: boolean; width: number; height: number }
-export interface PublicItem { id: string; stage: Stage; week: number; title: string | null; content: string | null; caption: string | null; driveUrl: string | null; media: PublicMedia[]; decision: Decision; comment: string | null }
-export interface PublicCampaign { clientName: string; name: string; responsible: string | null; notice: string | null; reviewer: { name: string; contact: string; at: string } | null; items: PublicItem[] }
+export interface PublicItem { id: string; stage: Stage; week: number; kind: Kind; title: string | null; content: string | null; caption: string | null; driveUrl: string | null; media: PublicMedia[]; decision: Decision; comment: string | null }
+export interface PublicCampaign { clientName: string; name: string; responsible: string | null; notice: string | null; sentAt: { script: string | null; delivery: string | null }; reviewer: { name: string; contact: string; at: string } | null; items: PublicItem[] }
 
 /** nome do item na página e no resumo: o título que a equipe deu ou "Semana N" */
-export const itemName = (i: { week: number; title: string | null; stage: string }) => i.title?.trim() || `${i.stage === "ROTEIRO" ? "Roteiro" : "Post"} · Semana ${i.week}`;
+export const itemName = (i: { week: number; title: string | null; stage: string; kind?: string | null }) => i.title?.trim() || `${i.stage === "ROTEIRO" ? "Roteiro" : KIND_LABEL[asKind(i.kind)]} · Semana ${i.week}`;
 
 /** resumo da avaliação (o cliente manda pelo WhatsApp ou copia) */
 export function reviewSummary(c: { clientName: string; name: string }, stage: Stage, reviewer: { name: string; contact: string }, items: { week: number; title: string | null; stage: string; decision: string; comment: string | null }[], general: string, when: Date) {

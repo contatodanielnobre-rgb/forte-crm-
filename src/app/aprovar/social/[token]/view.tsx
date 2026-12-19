@@ -4,7 +4,7 @@
    com Aprovado/Ajustar em cada item, identificação de quem avalia e o resumo para mandar pelo WhatsApp.
    Tudo fica salvo no CRM e a equipe recebe o aviso no sininho. */
 import * as React from "react";
-import { COMMENT_MAX, itemName, reviewSummary, type PublicCampaign, type PublicItem, type Stage } from "@/lib/social/shared";
+import { COMMENT_MAX, itemName, KIND_LABEL, KIND_PLURAL, KINDS, reviewSummary, type Kind, type PublicCampaign, type PublicItem, type Stage } from "@/lib/social/shared";
 import { submitReviewAction } from "./actions";
 
 type Pick = "" | "APROVADO" | "AJUSTE";
@@ -32,6 +32,10 @@ export function SocialReview({ token, initial, staff, start }: { token: string; 
   const entrega = stage === "ENTREGA";
   const ok = list.filter((i) => answers[i.id]?.decision === "APROVADO").length;
   const adj = list.filter((i) => answers[i.id]?.decision === "AJUSTE").length;
+  const sent = entrega ? data.sentAt.delivery : data.sentAt.script;
+  // o que ainda espera avaliação vem primeiro; os grupos já aprovados ficam no fim, apagados, só para consulta
+  const groups = KINDS.map((k) => ({ kind: k, items: list.filter((i) => i.kind === k) })).filter((g) => g.items.length)
+    .sort((a, b) => Number(a.items.every((i) => i.decision === "APROVADO")) - Number(b.items.every((i) => i.decision === "APROVADO")));
   const registered = list.length > 0 && list.every((i) => i.decision !== "PENDENTE") && data.reviewer;
 
   const set = (id: string, patch: Partial<Answers[string]>) => setAnswers((a) => ({ ...a, [id]: { ...{ decision: "" as Pick, comment: "" }, ...a[id], ...patch } }));
@@ -86,8 +90,9 @@ export function SocialReview({ token, initial, staff, start }: { token: string; 
           <div className="info">
             <div><small>Cliente</small><strong>{data.clientName}</strong></div>
             <div><small>Campanha</small><strong>{data.name}</strong></div>
-            <div><small>Material</small><strong>{list.length} {entrega ? (list.length === 1 ? "post" : "posts") : (list.length === 1 ? "roteiro" : "roteiros")}</strong></div>
+            <div><small>Material</small><strong>{materialText(list, entrega)}</strong></div>
             <div><small>Atendimento</small><strong>{data.responsible ? `${data.responsible} · Social Mídia` : "Forte Company · Social Mídia"}</strong></div>
+            {sent && <div><small>Enviado para aprovação</small><strong>{new Date(sent).toLocaleDateString("pt-BR", { timeZone: "America/Fortaleza" })}</strong></div>}
           </div>
           {has("ROTEIRO") && has("ENTREGA") && (
             <div className="tabs" role="tablist">
@@ -106,12 +111,22 @@ export function SocialReview({ token, initial, staff, start }: { token: string; 
           <section className="card"><p className="lead" style={{ margin: 0, textAlign: "center" }}>Nada para aprovar nesta etapa ainda. A Forte Company avisa quando estiver pronto.</p></section>
         ) : (
           <>
-            <section className="card">
-              <div className="step"><i>{entrega ? "POSTS" : "ROTEIROS"}</i><h2>{entrega ? "Artes e legendas da campanha" : "Roteiros da campanha"}</h2></div>
-              <p className="lead">{entrega ? "Arraste para o lado para ver os slides do carrossel. As legendas estão logo abaixo de cada arte." : "Leia cada roteiro com calma. Na etapa seguinte, marque cada um como aprovado ou com ajustes."}</p>
-              {data.notice && <div className="hint" style={{ margin: "0 0 18px" }}><b>Antes de publicar:</b> {data.notice}</div>}
-              {list.map((i, n) => <Content key={i.id} item={i} n={n} />)}
-            </section>
+            {data.notice && <div className="card notice"><div className="hint" style={{ margin: 0 }}><b>Antes de publicar:</b> {data.notice}</div></div>}
+            {groups.map((g) => {
+              const done = g.items.every((i) => i.decision === "APROVADO");
+              return (
+                <section key={g.kind} className="card" data-testid={`group-${g.kind}`} data-done={done ? 1 : 0}>
+                  {done && <div className="dn">✅ {KIND_PLURAL[g.kind].toUpperCase()} · JÁ AVALIADOS E APROVADOS</div>}
+                  <div className={done ? "fade" : undefined}>
+                    <div className="step"><i>{entrega ? KIND_PLURAL[g.kind].toUpperCase() : `ROTEIROS · ${KIND_PLURAL[g.kind].toUpperCase()}`}</i><h2>{groupTitle(g.kind, entrega)}</h2></div>
+                    <p className="lead">{done ? `${g.items.length === 1 ? "Este conteúdo já foi avaliado e aprovado" : `Os ${g.items.length} conteúdos abaixo já foram avaliados e aprovados`}. Ficam aqui só para consulta.` : groupLead(g.kind, entrega)}</p>
+                    {entrega && g.kind === "REELS"
+                      ? <div className="rg">{g.items.map((i) => <Content key={i.id} item={i} n={list.indexOf(i)} />)}</div>
+                      : g.items.map((i) => <Content key={i.id} item={i} n={list.indexOf(i)} />)}
+                  </div>
+                </section>
+              );
+            })}
 
             <section className="card" id="formcard" ref={formRef}>
               <div className="step"><i>REGISTRO</i><h2>Registro de aprovação</h2></div>
@@ -185,7 +200,18 @@ export function SocialReview({ token, initial, staff, start }: { token: string; 
   );
 }
 
-const label = (i: PublicItem, n: number) => i.title?.trim() || `${i.stage === "ROTEIRO" ? "Roteiro" : "Post"} ${n + 1} · Semana ${i.week}`;
+const label = (i: PublicItem, n: number) => i.title?.trim() || `${i.stage === "ROTEIRO" ? `Roteiro · ${KIND_LABEL[i.kind]}` : KIND_LABEL[i.kind]} ${n + 1} · Semana ${i.week}`;
+
+function materialText(list: PublicItem[], entrega: boolean) {
+  if (!entrega) return `${list.length} ${list.length === 1 ? "roteiro" : "roteiros"}`;
+  const parts = KINDS.map((k) => [k, list.filter((i) => i.kind === k).length] as const).filter(([, n]) => n);
+  return parts.map(([k, n]) => `${n} ${n === 1 ? KIND_LABEL[k].toLowerCase() : KIND_PLURAL[k].toLowerCase()}`).join(" · ") || "—";
+}
+const groupTitle = (k: Kind, entrega: boolean) => !entrega ? `Roteiros de ${KIND_PLURAL[k].toLowerCase()}` : k === "REELS" ? "Vídeos editados" : k === "CARROSSEL" ? "Artes dos carrosséis" : "Artes dos posts";
+const groupLead = (k: Kind, entrega: boolean) => !entrega ? "Leia cada roteiro com calma. No registro abaixo, marque cada um como aprovado ou com ajustes."
+  : k === "REELS" ? "Assista a cada vídeo com atenção antes de registrar sua aprovação."
+    : k === "CARROSSEL" ? "Arraste para o lado para ver os slides. As legendas estão logo abaixo de cada arte."
+      : "Confira cada arte e a legenda logo abaixo dela.";
 
 /** destaca o nome do cliente no título, como em "DESAFIO ROTAXPRESS" */
 function Title({ name, client }: { name: string; client: string }) {
@@ -196,6 +222,20 @@ function Title({ name, client }: { name: string; client: string }) {
 
 function Content({ item: i, n }: { item: PublicItem; n: number }) {
   const entrega = i.stage === "ENTREGA";
+  if (entrega && i.kind === "REELS") {
+    return (
+      <div className="rv">
+        <div className="ct">{label(i, n)}</div>
+        {i.content && <div className="cm">{i.content}</div>}
+        {i.media.map((m, k) => m.video
+          ? <video key={k} src={`${m.url}#t=0.1`} controls playsInline preload="metadata" />
+          // eslint-disable-next-line @next/next/no-img-element
+          : <img key={k} src={m.url} alt={label(i, n)} loading="lazy" />)}
+        {i.caption && <div className="hint cap"><b>Legenda sugerida</b><br />{i.caption}</div>}
+        {i.driveUrl && <a className="btn dark drive" href={i.driveUrl} target="_blank" rel="noopener noreferrer" data-testid="drive-link">ABRIR NO DRIVE ↗</a>}
+      </div>
+    );
+  }
   return (
     <div className="item">
       <div className="ct">{label(i, n).toUpperCase()}</div>
@@ -211,7 +251,7 @@ function Content({ item: i, n }: { item: PublicItem; n: number }) {
             </div>
           )}
           {i.caption && <div className="hint cap"><b>Legenda sugerida</b><br />{i.caption}</div>}
-          {i.driveUrl && <a className="btn dark auto drive" href={i.driveUrl} target="_blank" rel="noopener noreferrer" data-testid="drive-link">ABRIR MATERIAL NO DRIVE ↗</a>}
+          {i.driveUrl && <a className="btn dark auto drive" href={i.driveUrl} target="_blank" rel="noopener noreferrer" data-testid="drive-link">🎬 ACESSAR NO GOOGLE DRIVE ↗</a>}
         </>
       ) : (
         i.content && <div className="script">{i.content}</div>
@@ -298,6 +338,12 @@ const CSS = `
 .fx .actions{display:grid;gap:10px}
 @media(min-width:600px){.fx .actions{grid-template-columns:1fr 1fr}}
 .fx .back{margin-top:14px;background:none;border:0;font:inherit;font-size:13.5px;font-weight:700;color:var(--gray);text-decoration:underline;cursor:pointer}
+.fx .rg{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px}
+.fx .rv video,.fx .rv img{width:100%;max-width:300px;aspect-ratio:9/16;border-radius:12px;background:#000;display:block;object-fit:cover}
+.fx .rv .ct{margin-top:0}
+.fx .fade{opacity:.5;filter:grayscale(.55) brightness(1.06);transition:.2s}.fx .fade:hover{opacity:.85;filter:none}
+.fx .dn{display:inline-flex;align-items:center;gap:6px;background:#1b9e4b;color:#fff;font-weight:800;font-size:12px;letter-spacing:.06em;padding:5px 12px;border-radius:99px;margin:0 0 14px}
+.fx .card.notice{padding:16px 18px}
 .fx footer{text-align:center;color:var(--gray);font-size:12px;padding:0 0 40px}
 .fx footer b{color:var(--red)}
 `;

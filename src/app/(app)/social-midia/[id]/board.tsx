@@ -14,9 +14,10 @@ import { copyText } from "../../aprovacoes/copy-link";
 import { ACCEPT, ACCEPT_HINT, accepted, uploadAll } from "../../aprovacoes/upload";
 import { deleteSocialCampaign, markSocialSent, saveSocialItem, updateSocialCampaign } from "../actions";
 import { CampaignFields, type Option } from "../form-fields";
+import { KindSelect } from "../nova/form";
 
 interface Campaign { id: string; token: string; clientId: string | null; clientName: string; name: string; responsibleId: string | null; notice: string | null; reviewer: string | null; reviewedAt: string | null; responsible: string | null; viewedAt: string | null; scriptSentAt: string | null; deliverySentAt: string | null; createdAt: string; script: StageState; delivery: StageState }
-interface Item { id: string; stage: Stage; week: number; content: string | null; driveUrl: string | null; title: string | null; caption: string | null; media: Media[]; decision: Decision; comment: string | null; previousComment: string | null; decidedAt: string | null }
+interface Item { id: string; stage: Stage; week: number; kind: string; content: string | null; driveUrl: string | null; title: string | null; caption: string | null; media: Media[]; decision: Decision; comment: string | null; previousComment: string | null; decidedAt: string | null }
 
 const Thumbs = React.createContext<Record<string, string>>({});
 
@@ -92,7 +93,7 @@ function WeekCard({ item: i }: { item: Item }) {
   return (
     <ActionForm action={saveSocialItem.bind(null, i.id)} success="Semana salva." className={cn("rounded-xl border p-4 space-y-3", i.decision === "AJUSTE" ? "border-brand/40 bg-brand/5" : i.decision === "APROVADO" ? "border-emerald-500/30" : "border-line")}>
       <div className="flex items-center justify-between gap-2" data-testid="week-card" data-decision={i.decision}>
-        <p className="text-sm font-semibold">Semana {i.week}</p>
+        <p className="flex items-center gap-2 text-sm font-semibold">Semana {i.week}<KindSelect name="kind" value={i.kind} /></p>
         {filled ? <Badge tone={DECISION_TONE[i.decision]}>{i.decision === "APROVADO" && <Check size={12} />}{DECISION_LABEL[i.decision]}</Badge> : <Badge>Em branco</Badge>}
       </div>
       {i.decision === "AJUSTE" && i.comment && <div className="rounded-lg bg-brand/10 p-3 text-sm"><p className="text-xs font-semibold uppercase tracking-wide text-brand">Pedido do cliente{i.decidedAt ? ` · ${fmtRelative(i.decidedAt)}` : ""}</p><p className="mt-1 whitespace-pre-wrap">{i.comment}</p><p className="mt-2 text-xs text-muted">Corrija abaixo e salve: a semana volta para o cliente aprovar de novo.</p></div>}

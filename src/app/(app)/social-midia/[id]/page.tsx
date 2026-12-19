@@ -7,7 +7,7 @@ import { requirePage } from "@/lib/auth";
 import { itemsOf } from "@/lib/social/core";
 import { publicBase } from "@/lib/approvals/shared";
 import { signedUrls } from "@/lib/approvals/storage";
-import { stageState, type Decision, type Media, type Stage } from "@/lib/social/shared";
+import { clientKey, clientPath, stageState, type Decision, type Media, type Stage } from "@/lib/social/shared";
 import { AutoRefresh } from "../../aprovacoes/auto-refresh";
 import { Board } from "./board";
 
@@ -29,14 +29,14 @@ export default async function SocialDetailPage({ params, searchParams }: { param
   const script = stageState(items, "ROTEIRO", c.scriptSentAt), delivery = stageState(items, "ENTREGA", c.deliverySentAt);
   return (
     <div>
-      <Link href="/social-midia" className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg"><ArrowLeft size={14} />Cliente Social Mídia</Link>
+      <Link href={clientPath(clientKey(c))} className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg"><ArrowLeft size={14} />{c.clientName} · todas as campanhas</Link>
       <AutoRefresh active={script === "AGUARDANDO" || delivery === "AGUARDANDO"} seconds={15} />
       <Board fresh={novo === "1"} base={publicBase()} thumbs={thumbs}
         campaign={{ id: c.id, token: c.token, clientId: c.clientId, clientName: c.clientName, name: c.name, responsibleId: c.responsibleId, notice: c.notice ?? null,
           reviewer: c.reviewerName && c.reviewedAt ? `${c.reviewerName}${c.reviewerContact ? ` (${c.reviewerContact})` : ""}` : null, reviewedAt: c.reviewedAt?.toISOString() ?? null,
           responsible: users.find((u) => u.id === c.responsibleId)?.name ?? null, viewedAt: c.viewedAt?.toISOString() ?? null,
           scriptSentAt: c.scriptSentAt?.toISOString() ?? null, deliverySentAt: c.deliverySentAt?.toISOString() ?? null, createdAt: c.createdAt.toISOString(), script, delivery }}
-        items={items.map((i) => ({ id: i.id, stage: i.stage as Stage, week: i.week, content: i.content, driveUrl: i.driveUrl, title: i.title ?? null, caption: i.caption ?? null, media: (i.media ?? []) as Media[], decision: i.decision as Decision, comment: i.comment, previousComment: i.previousComment, decidedAt: i.decidedAt?.toISOString() ?? null }))}
+        items={items.map((i) => ({ id: i.id, stage: i.stage as Stage, week: i.week, content: i.content, driveUrl: i.driveUrl, title: i.title ?? null, kind: i.kind ?? "POST", caption: i.caption ?? null, media: (i.media ?? []) as Media[], decision: i.decision as Decision, comment: i.comment, previousComment: i.previousComment, decidedAt: i.decidedAt?.toISOString() ?? null }))}
         clients={clients.map((x) => ({ id: x.id, name: x.company ? `${x.company} (${x.name})` : x.name }))}
         users={users.filter((u) => u.active || u.id === c.responsibleId).map((u) => ({ id: u.id, name: u.name }))} />
     </div>

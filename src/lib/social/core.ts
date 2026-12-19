@@ -3,7 +3,7 @@ import "server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { signedUrls } from "@/lib/approvals/storage";
-import { COMMENT_MAX, isFilled, isVideoPath, itemName, TOKEN_RE, type Media, type PublicCampaign, type Stage } from "./shared";
+import { asKind, COMMENT_MAX, isFilled, isVideoPath, itemName, TOKEN_RE, type Media, type PublicCampaign, type Stage } from "./shared";
 
 export type Campaign = typeof t.socialCampaigns.$inferSelect;
 export type Item = typeof t.socialItems.$inferSelect;
@@ -32,9 +32,10 @@ export async function publicView(c: Campaign, items: Item[]): Promise<PublicCamp
   const filled = items.filter(isFilled), urls = await mediaUrls(filled);
   return {
     clientName: c.clientName, name: c.name, responsible: r?.name ?? null, notice: c.notice ?? null,
+    sentAt: { script: c.scriptSentAt?.toISOString() ?? null, delivery: c.deliverySentAt?.toISOString() ?? null },
     reviewer: c.reviewerName && c.reviewedAt ? { name: c.reviewerName, contact: c.reviewerContact ?? "", at: c.reviewedAt.toISOString() } : null,
     items: filled.map((i) => ({
-      id: i.id, stage: i.stage as Stage, week: i.week, title: i.title ?? null, content: i.content, caption: i.caption ?? null, driveUrl: i.driveUrl,
+      id: i.id, stage: i.stage as Stage, week: i.week, kind: asKind(i.kind), title: i.title ?? null, content: i.content, caption: i.caption ?? null, driveUrl: i.driveUrl,
       media: ((i.media ?? []) as Media[]).flatMap((m) => { const url = urls.get(m.path); return url ? [{ url, video: isVideoPath(m.path), width: m.width, height: m.height }] : []; }),
       decision: i.decision as PublicCampaign["items"][number]["decision"], comment: i.comment,
     })),
