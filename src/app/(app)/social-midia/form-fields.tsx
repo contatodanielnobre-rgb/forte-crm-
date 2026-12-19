@@ -4,7 +4,7 @@ import * as React from "react";
 
 export interface Option { id: string; name: string }
 
-export function CampaignFields({ clients, users, initial }: { clients: Option[]; users: Option[]; initial?: { clientId: string | null; clientName: string; name: string; responsibleId: string | null } }) {
+export function CampaignFields({ clients, users, initial }: { clients: Option[]; users: Option[]; initial?: { clientId: string | null; clientName: string; name: string; responsibleId: string | null; notice?: string | null } }) {
   const [clientId, setClientId] = React.useState(initial?.clientId ?? "");
   return (
     <div className="grid gap-4 sm:grid-cols-2">
@@ -26,6 +26,10 @@ export function CampaignFields({ clients, users, initial }: { clients: Option[];
       <div className="sm:col-span-2">
         <label className="label" htmlFor="soc-name">Nome da campanha</label>
         <input id="soc-name" name="name" className="input" placeholder="Ex.: Campanha de Dezembro · Natal" defaultValue={initial?.name} maxLength={160} required data-testid="soc-name" />
+      </div>
+      <div className="sm:col-span-2">
+        <label className="label" htmlFor="soc-notice">Aviso para o cliente <span className="font-normal text-muted">(opcional, aparece no topo da página de aprovação)</span></label>
+        <textarea id="soc-notice" name="notice" className="input !min-h-[70px]" placeholder="Ex.: Antes de publicar, o prêmio e as regras precisam de validação jurídica." defaultValue={initial?.notice ?? ""} maxLength={600} data-testid="soc-notice" />
       </div>
     </div>
   );

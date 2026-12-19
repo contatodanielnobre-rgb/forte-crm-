@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };
-export const viewport: Viewport = { themeColor: "#ffffff" };
+export const viewport: Viewport = { themeColor: "#0A0A0A" };
 
 export default async function SocialApprovalPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ etapa?: string }> }) {
   const [{ token }, { etapa }] = await Promise.all([params, searchParams]);

@@ -10,7 +10,32 @@ export const CONTENT_MAX = 6000;
 export const COMMENT_MAX = 1500;
 export const TOKEN_RE = /^[a-z0-9]{24,40}$/;
 
-export interface ItemLike { stage: string; week: number; content: string | null; driveUrl: string | null; decision: string }
+export const CAPTION_MAX = 3000;
+export const TITLE_MAX = 120;
+export const NOTICE_MAX = 600;
+export const MEDIA_MAX = 20;
+
+/** arte ou vídeo enviado pela equipe (caminho na gaveta "aprovacoes") */
+export interface Media { path: string; width: number; height: number }
+export const MEDIA_PATH_RE = /^envios\/[A-Za-z0-9_-]{8,64}\.(png|jpg|webp|mp4|mov|webm)$/;
+export const isVideoPath = (p: string) => /\.(mp4|mov|webm)$/i.test(p);
+
+/** só aceita arquivos enviados pelo próprio CRM; o resto é descartado */
+export function cleanMedia(v: unknown): Media[] {
+  let list: unknown = v;
+  if (typeof v === "string") { try { list = JSON.parse(v || "[]"); } catch { return []; } }
+  if (!Array.isArray(list)) return [];
+  const out: Media[] = [];
+  for (const m of list.slice(0, MEDIA_MAX)) {
+    const path = String((m as Media)?.path ?? "");
+    if (!MEDIA_PATH_RE.test(path) || out.some((x) => x.path === path)) continue;
+    const n = (x: unknown) => Math.max(1, Math.min(20000, Math.round(Number(x) || 0))) ;
+    out.push({ path, width: n((m as Media).width || 1080), height: n((m as Media).height || 1350) });
+  }
+  return out;
+}
+
+export interface ItemLike { stage: string; week: number; content: string | null; driveUrl: string | null; decision: string; media?: Media[] | null }
 
 /** só aceita endereços http(s); qualquer outra coisa vira vazio (não vira link na página do cliente) */
 export function cleanUrl(v: unknown): string | null {
@@ -19,8 +44,8 @@ export function cleanUrl(v: unknown): string | null {
   try { const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`); return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null; } catch { return null; }
 }
 
-/** a semana entra na etapa quando tem o que mostrar: texto no roteiro, link na entrega */
-export const isFilled = (i: ItemLike) => (i.stage === "ENTREGA" ? !!i.driveUrl : !!i.content?.trim());
+/** a semana entra na etapa quando tem o que mostrar: texto no roteiro; artes ou link do Drive na entrega */
+export const isFilled = (i: ItemLike) => (i.stage === "ENTREGA" ? !!i.driveUrl || !!i.media?.length : !!i.content?.trim());
 
 export function stageSummary(items: ItemLike[], stage: Stage) {
   const list = items.filter((i) => i.stage === stage && isFilled(i));
@@ -45,9 +70,32 @@ export const socialPath = (token: string, stage?: Stage) => `/aprovar/social/${t
 export function whatsappText(stage: Stage, c: { clientName: string; name: string }, link: string) {
   return stage === "ROTEIRO"
     ? `Olá, ${c.clientName}! 👋\nOs roteiros da campanha *${c.name}* estão prontos para a sua aprovação.\n\nÉ só abrir o link, ler cada semana e tocar em *Aprovar* ou *Pedir alteração*:\n${link}`
-    : `Olá, ${c.clientName}! 🎬\nO material da campanha *${c.name}* está pronto.\n\nAbra o link, veja os arquivos no Drive e toque em *Aprovar* ou *Pedir alteração* em cada semana:\n${link}`;
+    : `Olá, ${c.clientName}! 🎬\nO material da campanha *${c.name}* está pronto.\n\nAbra o link, confira as artes e as legendas e marque cada post como *Aprovado* ou *Ajustar*:\n${link}`;
 }
 
 /* o que o navegador do cliente recebe */
-export interface PublicItem { id: string; stage: Stage; week: number; content: string | null; driveUrl: string | null; decision: Decision; comment: string | null }
-export interface PublicCampaign { clientName: string; name: string; responsible: string | null; items: PublicItem[] }
+export interface PublicMedia { url: string; video: boolean; width: number; height: number }
+export interface PublicItem { id: string; stage: Stage; week: number; title: string | null; content: string | null; caption: string | null; driveUrl: string | null; media: PublicMedia[]; decision: Decision; comment: string | null }
+export interface PublicCampaign { clientName: string; name: string; responsible: string | null; notice: string | null; reviewer: { name: string; contact: string; at: string } | null; items: PublicItem[] }
+
+/** nome do item na página e no resumo: o título que a equipe deu ou "Semana N" */
+export const itemName = (i: { week: number; title: string | null; stage: string }) => i.title?.trim() || `${i.stage === "ROTEIRO" ? "Roteiro" : "Post"} · Semana ${i.week}`;
+
+/** resumo da avaliação (o cliente manda pelo WhatsApp ou copia) */
+export function reviewSummary(c: { clientName: string; name: string }, stage: Stage, reviewer: { name: string; contact: string }, items: { week: number; title: string | null; stage: string; decision: string; comment: string | null }[], general: string, when: Date) {
+  const ok = items.filter((i) => i.decision === "APROVADO"), adj = items.filter((i) => i.decision === "AJUSTE");
+  const data = `${when.toLocaleDateString("pt-BR", { timeZone: "America/Fortaleza" })} às ${when.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Fortaleza" })}`;
+  return [
+    `APROVAÇÃO · ${c.name.toUpperCase()}`,
+    `Etapa: ${stage === "ROTEIRO" ? "Roteiro" : "Entrega do material"}`,
+    `Cliente: ${c.clientName}`,
+    `Responsável: ${reviewer.name} (${reviewer.contact})`,
+    `Data: ${data}`,
+    "",
+    `Avaliação: ${adj.length ? "Preciso solicitar alguns ajustes" : "Todos os conteúdos estão aprovados"}`,
+    "",
+    `Aprovados (${ok.length}): ${ok.map(itemName).join(", ") || "nenhum"}`,
+    ...(adj.length ? ["", "Ajustes por conteúdo:", ...adj.map((i) => `${itemName(i)}: ${i.comment ?? ""}`)] : []),
+    ...(general ? ["", `Observações gerais: ${general}`] : []),
+  ].join("\n");
+}

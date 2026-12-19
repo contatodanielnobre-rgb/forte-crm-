@@ -5,7 +5,7 @@ import { db, t } from "@/db";
 import { requirePermission } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { createId } from "@/lib/id";
-import { cleanUrl, CONTENT_MAX, STAGES, WEEKS, type Stage } from "@/lib/social/shared";
+import { CAPTION_MAX, cleanMedia, cleanUrl, CONTENT_MAX, NOTICE_MAX, STAGES, TITLE_MAX, WEEKS, type Stage } from "@/lib/social/shared";
 
 const PERM = "approvals.manage" as const;
 const str = (fd: FormData, k: string, max = 300) => String(fd.get(k) ?? "").trim().slice(0, max);
@@ -22,7 +22,8 @@ async function campaignFields(fd: FormData) {
   const name = str(fd, "name", 160);
   if (!name) throw new Error("Dê um nome para a campanha.");
   const responsibleId = str(fd, "responsibleId", 40) || null;
-  return { clientId, clientName, name, responsibleId };
+  const notice = str(fd, "notice", NOTICE_MAX) || null;
+  return { clientId, clientName, name, responsibleId, notice };
 }
 
 export async function createSocialCampaign(fd: FormData): Promise<{ id?: string; error?: string }> {
@@ -58,12 +59,18 @@ export async function saveSocialItem(itemId: string, fd: FormData) {
   const [item] = await db.select().from(t.socialItems).where(eq(t.socialItems.id, itemId));
   if (!item) throw new Error("Semana não encontrada.");
   const content = str(fd, "content", CONTENT_MAX) || null;
+  const title = str(fd, "title", TITLE_MAX) || null;
   const rawDrive = str(fd, "driveUrl", 2000);
-  const driveUrl = item.stage === "ENTREGA" ? cleanUrl(rawDrive) : null;
-  if (item.stage === "ENTREGA" && rawDrive && !driveUrl) throw new Error("O link do Drive não parece válido.");
-  const changed = (content ?? "") !== (item.content ?? "") || (driveUrl ?? "") !== (item.driveUrl ?? "");
+  const entrega = item.stage === "ENTREGA";
+  const driveUrl = entrega ? cleanUrl(rawDrive) : null;
+  if (entrega && rawDrive && !driveUrl) throw new Error("O link do Drive não parece válido.");
+  const caption = entrega ? str(fd, "caption", CAPTION_MAX) || null : null;
+  const media = entrega ? cleanMedia(fd.get("media")) : [];
+  const changed = (content ?? "") !== (item.content ?? "") || (driveUrl ?? "") !== (item.driveUrl ?? "")
+    || (caption ?? "") !== (item.caption ?? "") || (title ?? "") !== (item.title ?? "")
+    || JSON.stringify(media.map((m) => m.path)) !== JSON.stringify((item.media ?? []).map((m) => m.path));
   await db.update(t.socialItems).set({
-    content, driveUrl,
+    content, driveUrl, caption, media, title,
     ...(changed && item.decision !== "PENDENTE" ? { decision: "PENDENTE", previousComment: item.comment ?? item.previousComment, comment: null, decidedAt: null } : {}),
   }).where(eq(t.socialItems.id, itemId));
   await audit(user.id, "update", "social_item", itemId, `Semana ${item.week} (${item.stage === "ROTEIRO" ? "roteiro" : "entrega"}) atualizada`);
