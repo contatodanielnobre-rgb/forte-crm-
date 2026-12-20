@@ -1,79 +1,83 @@
+/* Cliente Social Mídia: um cartão por cliente (no desenho da tela de Aprovações).
+   Ao abrir o cartão aparecem todas as campanhas daquele cliente. */
 import Link from "next/link";
-import { desc, inArray } from "drizzle-orm";
-import { CheckCheck, Clock3, Megaphone, PencilLine, Plus } from "lucide-react";
-import { db, t } from "@/db";
+import { Suspense } from "react";
+import { CheckCheck, Clock3, Megaphone, PencilLine, Plus, Users } from "lucide-react";
 import { requirePage } from "@/lib/auth";
 import { Badge, Empty, Kpi, PageHeader } from "@/components/ui";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, fmtRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { STATE_LABEL, STATE_TONE, stageState, stageSummary, type StageState } from "@/lib/social/shared";
+import { publicBase } from "@/lib/approvals/shared";
+import { clientPath } from "@/lib/social/shared";
+import { byClient, clientOptions, coverUrls, OVERALL_LABEL, OVERALL_TONE, socialCampaigns, type Overall } from "@/lib/social/list";
 import { AutoRefresh } from "../aprovacoes/auto-refresh";
+import { CopyLink } from "../aprovacoes/copy-link";
+import { Filters } from "../aprovacoes/filters";
+import { KindChips, SocialCard } from "./cards";
 
 export const metadata = { title: "Cliente Social Mídia" };
 export const dynamic = "force-dynamic";
 
-const FILTERS: [string, string][] = [["", "Todas"], ["AGUARDANDO", "Aguardando o cliente"], ["AJUSTES", "Com alterações"], ["APROVADO", "Tudo aprovado"]];
+const TABS: [string, string][] = [["", "Todas"], ["AGUARDANDO", "Aguardando"], ["AJUSTES", "Com ajustes"], ["APROVADO", "Aprovadas"]];
+const MATERIALS: [string, string][] = [["", "Reels, carrosséis e posts"], ["reels", "Só reels"], ["carrossel", "Só carrosséis"], ["post", "Só posts"]];
+const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-export default async function SocialPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+export default async function SocialPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePage("approvals.manage");
-  const { status = "" } = await searchParams;
-  const campaigns = await db.select().from(t.socialCampaigns).orderBy(desc(t.socialCampaigns.createdAt));
-  const ids = campaigns.map((c) => c.id);
-  const [items, users] = await Promise.all([
-    ids.length ? db.select().from(t.socialItems).where(inArray(t.socialItems.campaignId, ids)) : Promise.resolve([]),
-    db.select({ id: t.users.id, name: t.users.name }).from(t.users),
-  ]);
-  const rows = campaigns.map((c) => {
-    const mine = items.filter((i) => i.campaignId === c.id);
-    const script = stageState(mine, "ROTEIRO", c.scriptSentAt), delivery = stageState(mine, "ENTREGA", c.deliverySentAt);
-    // situação geral: o que pede atenção primeiro
-    const overall: StageState = [script, delivery].includes("AJUSTES") ? "AJUSTES" : [script, delivery].includes("AGUARDANDO") ? "AGUARDANDO" : script === "APROVADO" && (delivery === "APROVADO" || delivery === "VAZIO") ? "APROVADO" : "RASCUNHO";
-    return { c, mine, script, delivery, overall, responsible: users.find((u) => u.id === c.responsibleId)?.name ?? "—" };
-  });
-  const list = status ? rows.filter((r) => r.overall === status) : rows;
-  const count = (s: StageState) => rows.filter((r) => r.overall === s).length;
+  const sp = await searchParams;
+  const status = str(sp.status), listView = str(sp.ver) === "lista";
+  const f = { cliente: str(sp.cliente), tipo: str(sp.tipo), periodo: str(sp.periodo), de: str(sp.de), ate: str(sp.ate) };
+  const rows = await socialCampaigns(f);
+  const everyClient = byClient(f.cliente ? rows.filter((r) => r.key === f.cliente) : rows);
+  const list = status ? everyClient.filter((c) => c.overall === status) : everyClient;
+  const urls = await coverUrls(list.flatMap((c) => c.covers));
+  const count = (s: Overall) => everyClient.filter((c) => c.overall === s).length;
+  const keep = new URLSearchParams(Object.entries({ ...f, ver: str(sp.ver) }).filter(([, v]) => v) as [string, string][]);
+  const tabHref = (k: string) => { const q = new URLSearchParams(keep); if (k) q.set("status", k); return `/social-midia${q.size ? `?${q}` : ""}`; };
+  const filtered = [...keep.keys()].some((k) => k !== "ver");
 
   return (
     <div data-testid="social-list">
-      <PageHeader title="Cliente Social Mídia" subtitle="Roteiros e entregas do mês: o cliente aprova ou pede alteração pelo link do WhatsApp e a resposta chega aqui."
+      <PageHeader title="Cliente Social Mídia" subtitle="Reels, carrosséis e posts de cada cliente: ele aprova ou pede ajuste pelo link e a resposta chega aqui."
         actions={<Link href="/social-midia/nova" className="btn-primary btn-sm" data-testid="social-new"><Plus size={14} />Nova campanha</Link>} />
       <AutoRefresh active={count("AGUARDANDO") > 0} seconds={30} />
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <Kpi label="Aguardando o cliente" value={count("AGUARDANDO")} icon={Clock3} tone="amber" />
-        <Kpi label="Com alterações pedidas" value={count("AJUSTES")} icon={PencilLine} tone="brand" />
+        <Kpi label="Com ajustes pedidos" value={count("AJUSTES")} icon={PencilLine} tone="brand" />
         <Kpi label="Tudo aprovado" value={count("APROVADO")} icon={CheckCheck} tone="green" />
-        <Kpi label="Campanhas" value={rows.length} icon={Megaphone} tone="blue" />
+        <Kpi label={filtered ? "Clientes neste filtro" : "Clientes"} value={everyClient.length} icon={Users} tone="blue" />
       </div>
+      <Suspense><Filters clients={clientOptions(await socialCampaigns())} materials={MATERIALS} /></Suspense>
       <nav className="flex gap-1 overflow-x-auto border-b border-line mb-4">
-        {FILTERS.map(([k, label]) => <Link key={k} href={k ? `/social-midia?status=${k}` : "/social-midia"} className={cn("px-3 py-2.5 text-sm whitespace-nowrap border-b-2 -mb-px transition", status === k ? "border-brand font-medium" : "border-transparent text-muted hover:text-fg")}>{label}</Link>)}
+        {TABS.map(([k, label]) => <Link key={k} href={tabHref(k)} className={cn("px-3 py-2.5 text-sm whitespace-nowrap border-b-2 -mb-px transition", status === k ? "border-brand font-medium" : "border-transparent text-muted hover:text-fg")}>{label}</Link>)}
       </nav>
       {!list.length ? (
-        <div className="card"><Empty icon={Megaphone} title={status ? "Nada neste filtro" : "Nenhuma campanha ainda"} hint="Crie a campanha do cliente com o conteúdo das semanas 1 a 4, copie a mensagem e mande no grupo do WhatsApp."
+        <div className="card"><Empty icon={Megaphone} title={status || filtered ? "Nada neste filtro" : "Nenhuma campanha ainda"} hint={filtered ? "Mude o cliente, o material ou o período." : "Crie a campanha do cliente com os reels, carrosséis e posts, copie o link e mande no grupo do WhatsApp."}
           action={<Link href="/social-midia/nova" className="btn-primary btn-sm"><Plus size={14} />Nova campanha</Link>} /></div>
-      ) : (
+      ) : listView ? (
         <div className="card overflow-x-auto" data-testid="social-table">
           <table className="w-full text-sm">
-            <thead><tr className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">
-              <th className="px-4 py-3 font-medium">Cliente</th><th className="px-4 py-3 font-medium">Campanha</th><th className="px-4 py-3 font-medium">Responsável</th>
-              <th className="px-4 py-3 font-medium">1. Roteiro</th><th className="px-4 py-3 font-medium">2. Entrega</th><th className="px-4 py-3" />
-            </tr></thead>
+            <thead><tr className="border-b border-line text-left text-xs uppercase tracking-wide text-muted"><th className="px-4 py-3 font-medium">Cliente</th><th className="px-4 py-3 font-medium">Campanhas</th><th className="px-4 py-3 font-medium">Material</th><th className="px-4 py-3 font-medium">Situação</th><th className="px-4 py-3" /></tr></thead>
             <tbody>
-              {list.map(({ c, mine, script, delivery, responsible }) => {
-                const rs = stageSummary(mine, "ROTEIRO"), es = stageSummary(mine, "ENTREGA");
-                return (
-                  <tr key={c.id} className="border-b border-line last:border-0 hover:bg-surface-2/60" data-testid="social-row">
-                    <td className="px-4 py-3 font-medium">{c.clientName}</td>
-                    <td className="px-4 py-3"><Link href={`/social-midia/${c.id}`} className="font-medium hover:text-brand">{c.name}</Link><p className="text-xs text-muted">criada em {fmtDate(c.createdAt)}</p></td>
-                    <td className="px-4 py-3">{responsible}</td>
-                    <td className="whitespace-nowrap px-4 py-3"><Badge tone={STATE_TONE[script]}>{STATE_LABEL[script]}</Badge>{rs.total > 0 && <p className="mt-1 text-xs text-muted">{rs.ok} de {rs.total} aprovados{rs.change ? ` · ${rs.change} ${rs.change > 1 ? "alterações" : "alteração"}` : ""}</p>}</td>
-                    <td className="whitespace-nowrap px-4 py-3"><Badge tone={STATE_TONE[delivery]}>{STATE_LABEL[delivery]}</Badge>{es.total > 0 && <p className="mt-1 text-xs text-muted">{es.ok} de {es.total} aprovados{es.change ? ` · ${es.change} ${es.change > 1 ? "alterações" : "alteração"}` : ""}</p>}</td>
-                    <td className="px-4 py-3 text-right"><Link href={`/social-midia/${c.id}`} className="btn-secondary btn-sm">Abrir</Link></td>
-                  </tr>
-                );
-              })}
+              {list.map((c) => (
+                <tr key={c.key} className="border-b border-line last:border-0 hover:bg-surface-2/60" data-testid="social-row">
+                  <td className="px-4 py-3 font-medium"><Link href={clientPath(c.key)} className="hover:text-brand">{c.name}</Link></td>
+                  <td className="px-4 py-3">{c.campaigns.length} {c.campaigns.length === 1 ? "campanha" : "campanhas"}<p className="text-xs text-muted">última em {fmtDate(c.campaigns[0].c.createdAt)}</p></td>
+                  <td className="px-4 py-3 text-xs text-muted"><KindChips kinds={c.kinds} /></td>
+                  <td className="whitespace-nowrap px-4 py-3"><Badge tone={OVERALL_TONE[c.overall]}>{OVERALL_LABEL[c.overall]}</Badge><p className="mt-1 text-xs text-muted">{c.ok} de {c.total} aprovados · {fmtRelative(c.last)}</p></td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right"><div className="inline-flex gap-2"><Link href={clientPath(c.key)} className="btn-secondary btn-sm">Abrir</Link>{c.total > 0 && <CopyLink path={c.link} base={publicBase()} />}</div></td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
+      ) : (
+        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {list.map((c) => (
+            <SocialCard key={c.key} href={clientPath(c.key)} title={c.name} overall={c.overall} ok={c.ok} change={c.change} total={c.total} covers={c.covers} urls={urls} when={c.last} link={c.link} kinds={c.kinds}
+              meta={<>{c.campaigns.length} {c.campaigns.length === 1 ? "campanha" : "campanhas"} · {c.total} {c.total === 1 ? "item" : "itens"} · {fmtDate(c.campaigns[0].c.createdAt)}</>} />
+          ))}
+        </ul>
       )}
     </div>
   );

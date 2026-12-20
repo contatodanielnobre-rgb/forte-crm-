@@ -499,6 +499,12 @@ export const socialCampaigns = pgTable("social_campaigns", {
   scriptSentAt: timestamp("script_sent_at", { withTimezone: true }),
   deliverySentAt: timestamp("delivery_sent_at", { withTimezone: true }),
   viewedAt: timestamp("viewed_at", { withTimezone: true }),
+  /** aviso mostrado no topo da página do cliente (ex.: validação jurídica antes de publicar) — migrations-extra/0700 */
+  notice: text("notice"),
+  /** quem registrou a última avaliação pelo link */
+  reviewerName: text("reviewer_name"),
+  reviewerContact: text("reviewer_contact"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [index("social_campaigns_client_idx").on(t.clientId, t.createdAt)]);
@@ -511,6 +517,14 @@ export const socialItems = pgTable("social_items", {
   week: integer("week").notNull(),
   content: text("content"),
   driveUrl: text("drive_url"),
+  /** artes e vídeos da entrega, na ordem do carrossel (gaveta "aprovacoes") — migrations-extra/0700 */
+  media: jsonb("media").$type<{ path: string; width: number; height: number }[]>().notNull().default([]),
+  /** legenda sugerida do post */
+  caption: text("caption"),
+  /** título do post na página do cliente (ex.: "Lançamento · Quem indica, ganha") */
+  title: text("title"),
+  /** tipo do conteúdo: REELS | CARROSSEL | POST */
+  kind: text("kind").notNull().default("POST"),
   decision: text("decision").notNull().default("PENDENTE"),
   comment: text("comment"),
   /** o pedido de alteração anterior, guardado quando a equipe corrige e manda de novo */

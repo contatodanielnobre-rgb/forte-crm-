@@ -10,7 +10,10 @@ export interface ClientOption { value: string; label: string }
 
 const PERIODS: [string, string][] = [["", "Qualquer data"], ["7", "Últimos 7 dias"], ["30", "Últimos 30 dias"], ["mes", "Este mês"], ["outro", "Escolher datas"]];
 
-export function Filters({ clients }: { clients: ClientOption[] }) {
+const MATERIALS: [string, string][] = [["", "Artes e vídeos"], ["artes", "Só artes"], ["video", "Só vídeos"]];
+
+/** materials: as opções do filtro de material (a tela de Social Mídia usa Reels, Carrosséis e Posts) */
+export function Filters({ clients, materials = MATERIALS }: { clients: ClientOption[]; materials?: [string, string][] }) {
   const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
@@ -44,13 +47,11 @@ export function Filters({ clients }: { clients: ClientOption[] }) {
       <div className="min-w-[160px]">
         <label className="label" htmlFor="f-tipo">Material</label>
         <select id="f-tipo" className="input" value={get("tipo")} onChange={(e) => set({ tipo: e.target.value })} data-testid="filter-kind">
-          <option value="">Artes e vídeos</option>
-          <option value="artes">Só artes</option>
-          <option value="video">Só vídeos</option>
+          {materials.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
       </div>
       <div className="min-w-[170px]">
-        <label className="label" htmlFor="f-periodo">Data de envio</label>
+        <label className="label" htmlFor="f-periodo">{materials === MATERIALS ? "Data de envio" : "Data da campanha"}</label>
         <select id="f-periodo" className="input" value={showDates ? "outro" : get("periodo")} onChange={(e) => period(e.target.value)} data-testid="filter-period">
           {PERIODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
