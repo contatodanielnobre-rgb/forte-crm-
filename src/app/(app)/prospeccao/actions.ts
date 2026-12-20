@@ -20,6 +20,10 @@ export interface Prospect {
   notes: string | null;
   convertedLeadId: string | null;
   ownerId: string | null;
+  source?: string | null;
+  profileUrl?: string | null;
+  email?: string | null;
+  website?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -153,6 +157,7 @@ export async function convertToLead(
       name: prospect.name,
       company: prospect.name,
       phone: prospect.phone ?? undefined,
+      email: prospect.email ?? undefined,
       segment: prospect.segment,
       notes: prospect.notes ?? undefined,
       stageId: defaultStage.id,
