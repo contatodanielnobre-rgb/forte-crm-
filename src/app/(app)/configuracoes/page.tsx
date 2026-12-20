@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { asc } from "drizzle-orm";
-import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, Plug, ArrowUp, ArrowDown, Pencil, Plus, BadgeDollarSign, Inbox, RefreshCw } from "lucide-react";
+import { Building2, Target, Users, KanbanSquare, Trophy, ListChecks, Database, Trash2, KeyRound, Landmark, Plug, ArrowUp, ArrowDown, Pencil, Plus, BadgeDollarSign, Inbox, RefreshCw, Bot, FolderTree } from "lucide-react";
 import { db, t } from "@/db";
 import { requirePage } from "@/lib/auth";
 import { PageHeader, Field, SubmitButton, Badge, Avatar } from "@/components/ui";
@@ -20,13 +20,22 @@ import { disconnectPaperAction, savePaperFile } from "./paper-actions";
 import { PaperDiagnostic } from "./paper-diagnostic";
 import { paperStatus } from "@/lib/paper/client";
 import { fmtDate } from "@/lib/format";
+import { getClaudePersonality } from "@/lib/claude/personality-store";
+import { personalityPrompt } from "@/lib/claude/personality";
+import { savePersonalityAction, resetPersonalityAction, saveDriveBackupAction } from "./claude-actions";
+import { DriveBackupNow } from "./drive-backup-now";
+import { getDriveBackupSettings, DRIVE_ROOT_NAME } from "@/lib/google/drive";
+import { googleConfigured } from "@/lib/google/calendar";
+import { LocalFolderButton } from "@/components/projects/local-folder";
+import { PROJECT_FOLDERS, DEFAULT_LOCAL_ROOT } from "@/lib/projects/structure";
+import { eq } from "drizzle-orm";
 
 export const metadata = { title: "Configurações" };
 export const dynamic = "force-dynamic";
-const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["integracoes", "Integrações", Plug], ["entrada", "Entrada de leads", Inbox], ["cobranca", "Cobrança automática", BadgeDollarSign], ["demo", "Dados de demonstração", Database]] as const;
+const SECTIONS = [["empresa", "Empresa", Building2], ["metas", "Metas e prazos", Target], ["equipe", "Equipe e permissões", Users], ["pipeline", "Pipeline", KanbanSquare], ["pontuacao", "Pontuação", Trophy], ["listas", "Listas e tipos", ListChecks], ["seguranca", "Senha e dados bancários", KeyRound], ["claude", "Personalidade do Claude", Bot], ["pastas", "Pastas e backup", FolderTree], ["integracoes", "Integrações", Plug], ["entrada", "Entrada de leads", Inbox], ["cobranca", "Cobrança automática", BadgeDollarSign], ["demo", "Dados de demonstração", Database]] as const;
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ s?: string; paper?: string; msg?: string }> }) {
-  await requirePage("settings.manage");
+  const me = await requirePage("settings.manage");
   const { s = "empresa", paper: paperFlag, msg } = await searchParams;
   const paper = s === "integracoes" ? await paperStatus() : null;
   const bank = await getSetting<Record<string, string>>("bank", {});
@@ -61,6 +70,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <div className="grid lg:grid-cols-[240px_1fr] gap-5">
         <nav className="card p-2 h-fit">{SECTIONS.map(([k, l, I]) => <Link key={k} href={`?s=${k}`} className={cn("flex items-center gap-2 px-3 py-2 rounded-xl text-sm", s === k ? "bg-brand/10 text-brand font-medium" : "text-muted hover:text-fg hover:bg-surface-2")}><I size={16} />{l}</Link>)}</nav>
         <div className="space-y-5">
+          {s === "claude" && <PersonalitySection />}
+          {s === "pastas" && <FoldersSection userId={me.id} />}
           {s === "entrada" && <LeadIntakeSection />}
           {s === "cobranca" && <BillingSection />}
           {s === "seguranca" && <>
@@ -189,6 +200,73 @@ async function LeadIntakeSection() {
           <SubmitButton className="btn-secondary btn-sm">Salvar</SubmitButton>
         </ActionForm>
         <p className="text-xs text-muted mt-2">Desligado, os leads entram sem responsável e os gestores recebem o aviso para distribuir.</p>
+      </div>
+    </div>
+  );
+}
+
+async function PersonalitySection() {
+  const p = await getClaudePersonality();
+  return (
+    <div className="space-y-5">
+      <div className="card p-5">
+        <p className="font-medium flex items-center gap-2"><Bot size={16} className="text-brand" /> Personalidade do Claude</p>
+        <p className="text-sm text-muted mb-4">Como o Claude se apresenta, o tom de voz e as regras que ele segue. Vale para os agentes de IA do CRM (o SALES COP passa a seguir o mesmo tom e as mesmas regras de aprovação) e vai no arquivo <code>CLAUDE.md</code> de cada projeto gravado na pasta local e no Drive.</p>
+        <ActionForm action={savePersonalityAction} success="Personalidade salva." className="grid sm:grid-cols-2 gap-4">
+          <Field label="Nome"><input name="name" className="input" defaultValue={p.name} maxLength={80} required /></Field>
+          <Field label="Cargo / papel"><input name="role" className="input" defaultValue={p.role} /></Field>
+          <Field label="Como se apresenta" className="sm:col-span-2"><textarea name="introduction" className="input" rows={2} defaultValue={p.introduction} /></Field>
+          <Field label="Tom de voz" className="sm:col-span-2"><textarea name="tone" className="input" rows={3} defaultValue={p.tone} /></Field>
+          <Field label="Abertura padrão com clientes" className="sm:col-span-2"><input name="clientGreeting" className="input" defaultValue={p.clientGreeting} /></Field>
+          <Field label="Instruções gerais" hint="Uma por linha." className="sm:col-span-2"><textarea name="instructions" className="input" rows={4} defaultValue={p.instructions} /></Field>
+          <Field label="Regras de aprovação" hint="O que sempre espera o seu ok." className="sm:col-span-2"><textarea name="approvalRules" className="input" rows={4} defaultValue={p.approvalRules} /></Field>
+          <Field label="Nunca faça" hint="Uma por linha." className="sm:col-span-2"><textarea name="neverDo" className="input" rows={3} defaultValue={p.neverDo} /></Field>
+          <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted">{p.updatedAt ? `Última alteração: ${fmtDate(new Date(p.updatedAt))}${p.updatedBy ? ` por ${p.updatedBy}` : ""}` : "Ainda no padrão (texto inicial com base nas instruções do projeto)."}</p>
+            <SubmitButton>Salvar personalidade</SubmitButton>
+          </div>
+        </ActionForm>
+        <div className="mt-3"><ActionButton className="btn-ghost btn-sm" action={resetPersonalityAction} confirm="Voltar a personalidade para o texto padrão?" success="Personalidade restaurada.">Restaurar padrão</ActionButton></div>
+      </div>
+      <div className="card p-5">
+        <p className="font-medium mb-1">Como o Claude recebe</p>
+        <p className="text-sm text-muted mb-3">Este é o texto montado a partir dos campos acima, enviado como instrução de sistema.</p>
+        <pre className="whitespace-pre-wrap text-xs font-mono bg-surface-2 rounded-xl p-3">{personalityPrompt(p)}</pre>
+      </div>
+    </div>
+  );
+}
+
+async function FoldersSection({ userId }: { userId: string }) {
+  const [cfg, gAcc] = await Promise.all([getDriveBackupSettings(), db.query.googleAccounts.findFirst({ where: eq(t.googleAccounts.userId, userId), columns: { email: true, lastError: true } })]);
+  const gOk = googleConfigured();
+  return (
+    <div className="space-y-5">
+      <div className="card p-5 space-y-3">
+        <p className="font-medium flex items-center gap-2"><FolderTree size={16} className="text-brand" /> Estrutura de cada projeto</p>
+        <p className="text-sm text-muted">Todo cliente cadastrado (ou criado a partir de uma venda fechada) ganha estas 8 subpastas, cada uma com um <code>README.md</code> já preenchido. Elas ficam na aba <b>Pastas</b> do cliente, onde a equipe edita os arquivos; cada alteração entra sozinha em <code>versionamento/historico.md</code>.</p>
+        <ul className="grid sm:grid-cols-2 gap-2 text-sm">{PROJECT_FOLDERS.map((f) => <li key={f.key} className="rounded-xl bg-surface-2 p-3"><p className="font-medium">{f.dir}/</p><p className="text-xs text-muted">{f.description}</p></li>)}</ul>
+      </div>
+      <div className="card p-5 space-y-3">
+        <p className="font-medium">Pasta local</p>
+        <p className="text-sm text-muted">Grava todos os projetos em <code>{DEFAULT_LOCAL_ROOT}\&lt;cliente&gt;\</code>, com as 8 subpastas, o <code>CLAUDE.md</code> com a personalidade e os dados do CRM. Na primeira vez o navegador pede para escolher a pasta: selecione <code>{DEFAULT_LOCAL_ROOT}</code>. Funciona no Chrome e no Edge do computador; nos outros, use o .zip.</p>
+        <LocalFolderButton cliente="todos" label="Gravar todos os projetos na pasta local" className="btn-primary btn-sm" />
+      </div>
+      <div className="card p-5 space-y-3">
+        <p className="font-medium flex items-center gap-2">Backup no Google Drive {cfg.enabled ? <Badge tone="green">Diário ligado</Badge> : <Badge>Diário desligado</Badge>}</p>
+        <p className="text-sm text-muted">Copia as pastas de todos os projetos para a pasta <b>{DRIVE_ROOT_NAME}</b> no seu Google Drive. O CRM só enxerga o que ele mesmo criou no Drive; os arquivos são atualizados, não duplicados.</p>
+        {!gOk && <p className="rounded-xl bg-amber-500/10 p-3 text-sm">O Google ainda não está configurado no CRM (faltam GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET na Vercel).</p>}
+        {gOk && !gAcc && <p className="rounded-xl bg-amber-500/10 p-3 text-sm">Conecte sua conta Google em <Link href="/perfil" className="underline">Meu perfil</Link> para usar o backup.</p>}
+        {gOk && gAcc && <p className="text-sm">Conta: <b>{gAcc.email}</b>. Se ela foi conectada antes desta atualização, clique em <Link href="/perfil" className="underline">Meu perfil → Trocar conta / reconectar</Link> e marque a permissão do Google Drive.</p>}
+        {cfg.lastRunAt && <p className={cn("rounded-xl p-3 text-sm", cfg.lastError ? "bg-red-500/10 text-red-600" : "bg-surface-2")}>Último backup: {fmtDate(new Date(cfg.lastRunAt))} — {cfg.lastError ?? cfg.lastResult}</p>}
+        <div className="flex flex-wrap items-center gap-3">
+          <DriveBackupNow disabled={!gOk || !gAcc} />
+          {cfg.rootId && <a className="btn-ghost btn-sm" href={`https://drive.google.com/drive/folders/${cfg.rootId}`} target="_blank" rel="noopener noreferrer">Abrir pasta no Drive</a>}
+        </div>
+        <ActionForm action={saveDriveBackupAction} success="Salvo." className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={cfg.enabled} disabled={!gOk || !gAcc} /> Fazer o backup sozinho todo dia de manhã (junto com a rotina das 8h), com a sua conta Google</label>
+          <SubmitButton className="btn-secondary btn-sm">Salvar</SubmitButton>
+        </ActionForm>
       </div>
     </div>
   );

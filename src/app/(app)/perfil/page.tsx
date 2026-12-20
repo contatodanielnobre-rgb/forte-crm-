@@ -45,7 +45,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           <div className="w-10 h-10 rounded-xl grid place-items-center bg-blue-500/10 text-blue-500 shrink-0"><CalendarDays size={20} /></div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap"><p className="font-semibold">Google Agenda</p>{gAcc ? <Badge tone={gAcc.lastError ? "amber" : "green"}>{gAcc.lastError ? "Reconectar" : "Conectado"}</Badge> : <Badge>Desconectado</Badge>}</div>
-            <p className="text-sm text-muted mt-1">Os compromissos em que você é responsável no FORTE CRM vão automaticamente para a sua agenda do Google, com link do Google Meet quando o compromisso não tiver link. Alterações feitas no Google não voltam para o CRM.</p>
+            <p className="text-sm text-muted mt-1">Os compromissos em que você é responsável no FORTE CRM vão automaticamente para a sua agenda do Google, com link do Google Meet quando o compromisso não tiver link. Alterações feitas no Google não voltam para o CRM. A mesma conexão libera o backup das pastas dos projetos no Google Drive (o CRM só mexe na pasta que ele mesmo cria).</p>
             {gMsg && <p className={`text-sm mt-2 ${gMsg.tone === "green" ? "text-emerald-500" : gMsg.tone === "amber" ? "text-amber-500" : "text-red-500"}`}>{gMsg.text}{sp.google === "erro" && sp.msg ? ` (${sp.msg})` : ""}</p>}
             {gAcc && <p className="text-sm mt-2">Conta: <span className="font-medium">{gAcc.email}</span></p>}
             {gAcc?.lastError && <p className="text-sm text-amber-500 mt-1">{gAcc.lastError}</p>}
