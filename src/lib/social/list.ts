@@ -1,7 +1,7 @@
 /* Cliente Social Mídia: as campanhas com o resumo de cada uma (situação, tipos de conteúdo, capas),
    para a tela de clientes em cartões e para a tela de um cliente. */
 import "server-only";
-import { desc } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import { signedUrls } from "@/lib/approvals/storage";
 import { periodRange, type ApprovalFilters } from "@/lib/approvals/list";
@@ -76,5 +76,20 @@ export async function coverUrls(covers: Cover[]) {
 export function clientOptions(rows: CampaignRow[]) {
   const out = new Map<string, string>();
   for (const r of rows) out.set(r.key, r.c.clientName);
+  return [...out.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+}
+
+/** clientes ativos do cadastro: cada um ganha o seu cartão, mesmo antes da primeira campanha */
+export async function activeClients() {
+  const rows = await db.select({ id: t.clients.id, name: t.clients.name, company: t.clients.company, since: t.clients.closedAt })
+    .from(t.clients).where(and(eq(t.clients.status, "ATIVO"), eq(t.clients.isDemo, false))).orderBy(asc(t.clients.name));
+  return rows.map((c) => ({ id: c.id, key: clientKey({ clientId: c.id, clientName: "" }), name: c.company || c.name, since: c.since }));
+}
+export type ActiveClient = Awaited<ReturnType<typeof activeClients>>[number];
+
+/** opções do filtro: os clientes ativos e também quem já tem campanha (mesmo que não esteja mais ativo) */
+export function filterOptions(active: ActiveClient[], rows: CampaignRow[]) {
+  const out = new Map<string, string>(active.map((c) => [c.key, c.name]));
+  for (const r of rows) if (!out.has(r.key)) out.set(r.key, r.c.clientName);
   return [...out.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
 }
