@@ -89,7 +89,10 @@ export type ActiveClient = Awaited<ReturnType<typeof activeClients>>[number];
 
 /** opções do filtro: os clientes ativos e também quem já tem campanha (mesmo que não esteja mais ativo) */
 export function filterOptions(active: ActiveClient[], rows: CampaignRow[]) {
-  const out = new Map<string, string>(active.map((c) => [c.key, c.name]));
-  for (const r of rows) if (!out.has(r.key)) out.set(r.key, r.c.clientName);
+  const norm = (s: string) => s.trim().toLocaleLowerCase("pt-BR");
+  const out = new Map<string, string>();
+  for (const r of rows) out.set(r.key, r.c.clientName);
+  const names = new Set([...out.values()].map(norm));
+  for (const c of active) if (!out.has(c.key) && !names.has(norm(c.name))) out.set(c.key, c.name);
   return [...out.entries()].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
 }

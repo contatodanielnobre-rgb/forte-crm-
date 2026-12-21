@@ -31,8 +31,10 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
   const withCampaign = byClient(f.cliente ? rows.filter((r) => r.key === f.cliente) : rows);
   // clientes ativos ainda sem campanha também aparecem (só quando não há filtro de material ou data)
   const dated = !!(f.tipo || f.periodo || f.de || f.ate);
-  const seen = new Set(allRows.map((r) => r.key));
-  const empty = dated ? [] : active.filter((c) => !seen.has(c.key) && (!f.cliente || f.cliente === c.key));
+  // um cliente ativo já tem cartão se alguma campanha é dele, pelo cadastro ou pelo mesmo nome digitado
+  const norm = (s: string) => s.trim().toLocaleLowerCase("pt-BR");
+  const seen = new Set(allRows.map((r) => r.key)), seenNames = new Set(allRows.map((r) => norm(r.c.clientName)));
+  const empty = dated ? [] : active.filter((c) => !seen.has(c.key) && !seenNames.has(norm(c.name)) && (!f.cliente || f.cliente === c.key));
   const everyClient = [...withCampaign, ...empty.map((c) => ({ key: c.key, name: c.name, campaigns: [] as typeof rows, overall: "RASCUNHO" as Overall, total: 0, ok: 0, change: 0, kinds: { REELS: 0, CARROSSEL: 0, POST: 0 }, covers: [], last: c.since, link: "" }))];
   const list = status ? everyClient.filter((c) => c.overall === status) : everyClient;
   const urls = await coverUrls(list.flatMap((c) => c.covers));
