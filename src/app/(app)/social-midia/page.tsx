@@ -9,7 +9,7 @@ import { fmtDate, fmtRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { publicBase } from "@/lib/approvals/shared";
 import { clientPath } from "@/lib/social/shared";
-import { byClient, clientOptions, coverUrls, OVERALL_LABEL, OVERALL_TONE, socialCampaigns, type Overall } from "@/lib/social/list";
+import { activeClients, byClient, coverUrls, filterOptions, OVERALL_LABEL, OVERALL_TONE, socialCampaigns, type Overall } from "@/lib/social/list";
 import { AutoRefresh } from "../aprovacoes/auto-refresh";
 import { CopyLink } from "../aprovacoes/copy-link";
 import { Filters } from "../aprovacoes/filters";
@@ -27,8 +27,13 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const status = str(sp.status), listView = str(sp.ver) === "lista";
   const f = { cliente: str(sp.cliente), tipo: str(sp.tipo), periodo: str(sp.periodo), de: str(sp.de), ate: str(sp.ate) };
-  const rows = await socialCampaigns(f);
-  const everyClient = byClient(f.cliente ? rows.filter((r) => r.key === f.cliente) : rows);
+  const [rows, allRows, active] = await Promise.all([socialCampaigns(f), socialCampaigns(), activeClients()]);
+  const withCampaign = byClient(f.cliente ? rows.filter((r) => r.key === f.cliente) : rows);
+  // clientes ativos ainda sem campanha também aparecem (só quando não há filtro de material ou data)
+  const dated = !!(f.tipo || f.periodo || f.de || f.ate);
+  const seen = new Set(allRows.map((r) => r.key));
+  const empty = dated ? [] : active.filter((c) => !seen.has(c.key) && (!f.cliente || f.cliente === c.key));
+  const everyClient = [...withCampaign, ...empty.map((c) => ({ key: c.key, name: c.name, campaigns: [] as typeof rows, overall: "RASCUNHO" as Overall, total: 0, ok: 0, change: 0, kinds: { REELS: 0, CARROSSEL: 0, POST: 0 }, covers: [], last: c.since, link: "" }))];
   const list = status ? everyClient.filter((c) => c.overall === status) : everyClient;
   const urls = await coverUrls(list.flatMap((c) => c.covers));
   const count = (s: Overall) => everyClient.filter((c) => c.overall === s).length;
@@ -47,7 +52,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
         <Kpi label="Tudo aprovado" value={count("APROVADO")} icon={CheckCheck} tone="green" />
         <Kpi label={filtered ? "Clientes neste filtro" : "Clientes"} value={everyClient.length} icon={Users} tone="blue" />
       </div>
-      <Suspense><Filters clients={clientOptions(await socialCampaigns())} materials={MATERIALS} /></Suspense>
+      <Suspense><Filters clients={filterOptions(active, allRows)} materials={MATERIALS} /></Suspense>
       <nav className="flex gap-1 overflow-x-auto border-b border-line mb-4">
         {TABS.map(([k, label]) => <Link key={k} href={tabHref(k)} className={cn("px-3 py-2.5 text-sm whitespace-nowrap border-b-2 -mb-px transition", status === k ? "border-brand font-medium" : "border-transparent text-muted hover:text-fg")}>{label}</Link>)}
       </nav>
@@ -62,9 +67,9 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
               {list.map((c) => (
                 <tr key={c.key} className="border-b border-line last:border-0 hover:bg-surface-2/60" data-testid="social-row">
                   <td className="px-4 py-3 font-medium"><Link href={clientPath(c.key)} className="hover:text-brand">{c.name}</Link></td>
-                  <td className="px-4 py-3">{c.campaigns.length} {c.campaigns.length === 1 ? "campanha" : "campanhas"}<p className="text-xs text-muted">última em {fmtDate(c.campaigns[0].c.createdAt)}</p></td>
+                  <td className="px-4 py-3">{c.campaigns.length ? <>{c.campaigns.length} {c.campaigns.length === 1 ? "campanha" : "campanhas"}<p className="text-xs text-muted">última em {fmtDate(c.campaigns[0].c.createdAt)}</p></> : <span className="text-muted">Nenhuma campanha ainda</span>}</td>
                   <td className="px-4 py-3 text-xs text-muted"><KindChips kinds={c.kinds} /></td>
-                  <td className="whitespace-nowrap px-4 py-3"><Badge tone={OVERALL_TONE[c.overall]}>{OVERALL_LABEL[c.overall]}</Badge><p className="mt-1 text-xs text-muted">{c.ok} de {c.total} aprovados · {fmtRelative(c.last)}</p></td>
+                  <td className="whitespace-nowrap px-4 py-3">{c.campaigns.length ? <><Badge tone={OVERALL_TONE[c.overall]}>{OVERALL_LABEL[c.overall]}</Badge><p className="mt-1 text-xs text-muted">{c.ok} de {c.total} aprovados · {fmtRelative(c.last)}</p></> : <Badge tone="blue">Sem campanha</Badge>}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-right"><div className="inline-flex gap-2"><Link href={clientPath(c.key)} className="btn-secondary btn-sm">Abrir</Link>{c.total > 0 && <CopyLink path={c.link} base={publicBase()} />}</div></td>
                 </tr>
               ))}
@@ -75,7 +80,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((c) => (
             <SocialCard key={c.key} href={clientPath(c.key)} title={c.name} overall={c.overall} ok={c.ok} change={c.change} total={c.total} covers={c.covers} urls={urls} when={c.last} link={c.link} kinds={c.kinds}
-              meta={<>{c.campaigns.length} {c.campaigns.length === 1 ? "campanha" : "campanhas"} · {c.total} {c.total === 1 ? "item" : "itens"} · {fmtDate(c.campaigns[0].c.createdAt)}</>} />
+              meta={c.campaigns.length ? <>{c.campaigns.length} {c.campaigns.length === 1 ? "campanha" : "campanhas"} · {c.total} {c.total === 1 ? "item" : "itens"} · {fmtDate(c.campaigns[0].c.createdAt)}</> : "Cliente ativo · nenhuma campanha ainda"} />
           ))}
         </ul>
       )}
